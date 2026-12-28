@@ -1,0 +1,227 @@
+/* Suivi en direct : 1) carte grossière à chaque image (mouvement), 2) recalage de la cible, 3) réseaux « pointe » avant / après */
+import{Tracker as Fast,CORNERS,cameraFoot,project}from'./vision.js';
+import{realign,rectify}from'./locate.js';
+import{measure}from'./grid.js';
+import{hitAt as hit0}from'./core.js';
+const N1=304,H1=228,N2=96,H2=24;
+/* Entrée 8 x n x n : après (BVR), avant (BVR), direction apparente d'une flèche */
+function pack(a,b,F,n,half,cx=0,cy=0){
+  const m=n*n,o=new Float32Array(8*m),s=2*half/n,z=Math.max(200,F.z),cl=v=>v<-3?-3:v>3?3:v;
+  for(let i=0;i<m;i++){for(let c=0;c<3;c++){o[c*m+i]=Math.max(0,a[i*3+2-c])/255;o[(3+c)*m+i]=Math.max(0,b[i*3+2-c])/255}
+    const x=i%n,y=(i-x)/n;o[6*m+i]=cl(((x+.5)*s-half+cx-F.x)/z);o[7*m+i]=cl(((y+.5)*s-half+cy-F.y)/z)}
+  return o;
+}
+/* Vote : le réseau relit la même vue tournée ou en miroir (k : 0-3 quarts de tour, +4 miroir), les avis sont moyennés */
+function turned(run,name,x,n,ks){
+  const m=n*n,G=n/2,g=G*G,L=new Float32Array(g+1),O=new Float32Array(2*g),W=new Float32Array(g);
+  const M=k=>{let a=1,b=0,c=0,d=1;for(let i=0;i<(k&3);i++)[a,b,c,d]=[-c,-d,a,b];return k>3?[-a,b,-c,d]:[a,b,c,d]};   /* source = M · destination */
+  return ks.reduce((p,k)=>p.then(async()=>{
+    const[a,b,c,d]=M(k),y=new Float32Array(8*m),h=(n-1)/2;
+    for(let i=0;i<m;i++){const u=i%n-h,v=(i/n|0)-h,j=Math.round(a*u+b*v+h)+n*Math.round(c*u+d*v+h);for(let q=0;q<6;q++)y[q*m+i]=x[q*m+j];const X=x[6*m+j],Y=x[7*m+j];y[6*m+i]=a*X+c*Y;y[7*m+i]=b*X+d*Y}
+    const{logits:l,off:o}=await run(name,y,n);let mx=-1e9;for(const z of l)if(z>mx)mx=z;let S=0;for(const z of l)S+=Math.exp(z-mx);S=Math.log(S)+mx;
+    const e=(G-1)/2;for(let i=0;i<g;i++){const u=i%G-e,v=(i/G|0)-e,j=Math.round(a*u+b*v+e)+G*Math.round(c*u+d*v+e),w=Math.exp(l[i]-S)+1e-9;L[j]+=(l[i]-S)/ks.length;W[j]+=w;O[j]+=w*(a*o[i]+b*o[g+i]);O[g+j]+=w*(c*o[i]+d*o[g+i])}
+    L[g]+=(l[g]-S)/ks.length;
+  }),Promise.resolve()).then(()=>{for(let i=0;i<g;i++){O[i]/=W[i];O[g+i]/=W[i]}return{logits:L,off:O}});
+}
+export const QUICK={a:[0],b:[0,2,5,7]},DEEP={a:[0,2,5,7],b:[0,1,2,3,4,5,6,7]},MID={a:[0,5],b:[0,2,5,7]};
+/* Moyenne de plusieurs images calmes : efface le bruit de la caméra, garde les détails fins */
+function mean(L){const n=L.length;if(n<2)return L[0];const o=new Uint8ClampedArray(L[0].data.length),D=L.map(q=>q.data);for(let i=0;i<o.length;i++){let v=0;for(let k=0;k<n;k++)v+=D[k][i];o[i]=v/n}return{data:o,width:L[0].width,height:L[0].height}}
+const shiftH=(H,x,y)=>[H[0],H[1],H[0]*x+H[1]*y+H[2],H[3],H[4],H[3]*x+H[4]*y+H[5],H[6],H[7],H[6]*x+H[7]*y+H[8]];
+/* Probabilité de chaque case -> {x,y,none,p par score} */
+function read({logits:l,off:o},n,half,cx,cy,prior,hitAt){
+  const G=n/2,m=G*G,s=2*half/G;let mx=-1e9;const v=new Float32Array(m+1);for(let i=0;i<=m;i++){v[i]=l[i]+(prior&&i<m?prior(((i%G)+.5)*s-half+cx,((i/G|0)+.5)*s-half+cy):0);if(v[i]>mx)mx=v[i]}
+  let S=0;for(let i=0;i<=m;i++)S+=v[i]=Math.exp(v[i]-mx);let k=0;for(let i=1;i<m;i++)if(v[i]>v[k])k=i;
+  const at=i=>[((i%G)+.5+o[i])*s-half+cx,((i/G|0)+.5+o[m+i])*s-half+cy],[x,y]=at(k),bag=new Map(),top={};
+  for(let i=0;i<m;i++)if(v[i]/S>.002){const h=hitAt(...at(i)),q=h.n+'x'+h.m;bag.set(q,(bag.get(q)||0)+v[i]/S);if(!(top[q]?.v>v[i]))top[q]={v:v[i],p:at(i)}}
+  /* pics distincts, poids = masse autour */
+  const cand=[],w=v.slice(0,m),more=[];if(!prior)for(let t=0;t<8;t++){let b=0;for(let i=1;i<m;i++)if(w[i]>w[b])b=i;const p=at(b),X=b%G,Y=b/G|0;let q=0;for(let j=Math.max(0,Y-3);j<=Math.min(G-1,Y+3);j++)for(let i=Math.max(0,X-3);i<=Math.min(G-1,X+3);i++)if((i-X)**2+(j-Y)**2<9){q+=w[j*G+i];w[j*G+i]=0}
+    if(t&&q/S<.005)break;(more.length||cand.length>2||t&&q/S<.04?more:cand).push({p,w:q/S})}
+  return{x,y,none:v[m]/S,bag,top,cand,more,peak:v[k]/S};
+}
+const AL=.64,SURE=.7,BIG=1600,DOUBT=.15;
+/* before {im,H} et image après -> {x,y,conf,none,H,move} */
+export async function locate(before,after,run,full,vote=QUICK,grid=null){
+  const fix=grid?.fix||((x,y)=>[x,y]),hitAt=(x,y)=>hit0(...fix(x,y));   /* score lu sur les vrais fils */
+  const r=realign(before.im,after,before.H);if(!r)return null;
+  const F=cameraFoot(r.H,full.W,full.H,full.W/2-full.x,full.H/2-full.y);
+  const a=rectify(after,r.H,N1,H1),b=rectify(before.im,before.H,N1,H1),A=read(await turned(run,'tip',pack(a,b,F,N1,H1),N1,vote.a),N1,H1,0,0,null,hitAt);
+  if(A.none>.6)return{none:A.none,guess:fix(...(A.cand[0]?.p||[A.x,A.y])),H:r.H,move:r.move};
+  /* plusieurs positions possibles (flèches serrées, corps, ailette) : chacune est vue de près, la plus crédible gagne */
+  const near=async(cx,cy)=>{const B=read(await turned(run,'fine',pack(rectify(after,shiftH(r.H,cx,cy),N2,H2),rectify(before.im,shiftH(before.H,cx,cy),N2,H2),F,N2,H2,cx,cy),N2,vote.b),N2,H2,cx,cy,(x,y)=>-((x-cx)**2+(y-cy)**2)/(2*9**2),hitAt);B.c=[cx,cy];return B};
+  const C=[],look=async q=>{const B=await near(...q.p);C.push({B,s:.47*Math.log(q.w+1e-3)+AL*Math.min(8,Math.log((1-B.none+1e-6)/(B.none+1e-6)))})};for(const q of A.cand)await look(q);
+  /* aucune n'a l'air d'une pointe (coin d'ailette, corps) : on regarde aussi les endroits moins probables */
+  if(!C.some(c=>c.B.none<.1))for(const q of A.more){await look(q);if(C.at(-1).B.none<.02)break}
+  C.sort((a,b)=>b.s-a.s);const B=C[0].B,same=(a,b)=>{const p=hitAt(a.x,a.y),q=hitAt(b.x,b.y);return p.n===q.n&&p.m===q.m},sure2=C[1]&&!same(B,C[1].B)?1/(1+Math.exp(C[1].s-C[0].s)):1;
+  const P=B.none>.5?A:B,h=hitAt(P.x,P.y),conf=(P.bag.get(h.n+'x'+h.m)||0)*(P===A?.7:sure2)*Math.min(1,Math.max(A.peak,A.cand[0].w/3)*6);
+  if(P===B&&sure2<.93)for(const[q,p]of C[1].B.bag){B.bag.set(q,Math.max(B.bag.get(q)||0,p*(1-sure2)));B.top[q]??=C[1].B.top[q]}
+  /* autres scores plausibles, du plus au moins probable */
+  const alt=[...P.bag].filter(([q,p])=>q!==h.n+'x'+h.m&&p>.02).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([q])=>fix(...P.top[q].p));
+  const[X,Y]=fix(P.x,P.y);return{x:X,y:Y,alt,conf,sure:conf>SURE,none:A.none,H:r.H,move:r.move,a:A,b:B};
+}
+/* Une image à la fois (feed est asynchrone) ; on.dart / on.fix / on.cleared / on.state */
+export class Live{
+  constructor(H,W,h,on,full,run,cal){Object.assign(this,{W,h,on,full,run,cal});this.fast=new Fast(CORNERS.map(c=>project(H,...c)),W,h,{},full);this.H=H;this.id=0;this.reset()}
+  get darts(){return this.list}
+  reset(){this.ref=null;this.empty=null;this.marks=new Map();this.olds=new Map();this.pool=[];this.list=[];this.hist=[];this.warm=0;this.seen=0;this.n=0;this.fix=null;this.busy=-1e9;this.big=0;this.last=-1e9;this.wait=0;this.ep=this.drop=null;this.still=0;this.done=0;this.lost=this.vague=false;this.move=-1e9;this.set('init')}
+  /* Volée validée : dès que la main est passée, la cible est considérée comme vidée, même si une flèche était cachée */
+  over(){if(!this.list.length)return this.on.cleared?.();this.done=1}
+  /* Les flèches comptées sont-elles encore plantées ? Leur place est comparée à la cible vide, le reste de la cible sert de témoin (lumière, léger décalage). 1 : oui, 0 : non, .5 : on ne sait pas */
+  there(c){
+    if(!this.empty)return .5;const D=this.fast.changed(c,this.empty.m),U=new Uint8Array(22500);let best=0,o=0,on=0;
+    for(const d of this.list){const m=this.marks.get(d.id);if(!m)continue;let a=0,u=0;for(let i=0;i<22500;i++)if(m[i]){U[i]=1;u++;a+=D.m[i]?1:0}if(u)best=Math.max(best,a/u)}
+    for(let i=0;i<22500;i++)if(!U[i]){on++;o+=D.m[i]?1:0}o/=on;this.th=[best,o];
+    return best<.12+o?0:best>.45+2*o&&o<.08?1:.5;
+  }
+  clear(im,c,t){this.list=[];this.fix=null;this.cand=null;this.ep=this.drop=null;this.odd=0;this.done=0;this.lost=this.vague=false;this.snap(im,c,t);this.empty=this.ref;this.prev=null;this.chk=t+1500;this.set('ready');this.on.cleared?.()}
+  /* Part des flèches comptées dont la place a changé depuis qu'elles sont plantées */
+  taken(D){let k=0;for(const d of this.list){const m=this.marks.get(d.id);let a=0,u=0;if(m)for(let i=0;i<m.length;i++)if(m[i]){u++;a+=D.m[i]}if(a>u*.3)k++}return k/this.list.length}
+  set(s){if(this.state!==s){this.state=s;this.on.state?.(s)}}
+  aim(H){this.H=H;this.fast.setPts(CORNERS.map(c=>project(H,...c)))}
+  snap(im,c,t){this.pool=[];this.ref={im,H:this.H,c,m:this.fast.mkRef(c),t}}
+  diff(c,r){const d=this.fast.changed(c,r.m);return d}
+  async feed(im,t){
+    const f=this.fast;let c=f.coarse(im.data);this.c=c;
+    if(!this.ref){                                                   /* image de départ : attend le calme */
+      /* le doigt qui valide fait bouger le téléphone : attend l'immobilité, puis recale sur l'image d'après */
+      const p=this.hist[0],q=this.hist.at(-1);if(p&&this.warm++<60&&(f.changed(c,f.mkRef(q)).n>25||f.changed(c,f.mkRef(p)).n>60))this.hist=[];if(!this.hist.length)this.t0=t;this.hist.push(c);if(this.hist.length<4||t-this.t0<450)return;
+      if(await this.verify(im)>0)c=this.c=f.coarse(im.data);this.chk=t+2500;
+      this.snap(im,c,t);this.empty=this.ref;this.base??=this.ref;if(!this.grid)try{this.grid=measure(im,this.H)}catch{}this.hist=[];this.prev=null;this.set('ready');return;
+    }
+    const D=this.diff(c,this.ref),P=this.prev;this.prev=D;this.n=D.n;this.mask=D.m;this.pass(D,t);
+    if(D.n>22500*.16){
+      if(this.list.length&&P&&this.calm(D,P)&&await this.gone(im,c,t))return;   /* retrait de flèches très visibles */
+      if(t-this.busy>500)this.big=t;this.busy=t;this.fix=null;const q=P&&this.calm(D,P);this.hold=q?this.hold||t:0;this.set(t-this.big>4000&&q?'moved':q&&t-this.hold>600?'seek':'busy');
+      if(t-this.big>2500&&P&&this.calm(D,P)&&!((this.tick=(this.tick||0)+1)%6))await this.recover(im,t);
+      if(this.hold&&t-this.hold>350&&!(t<this.far)){this.far=t+(t-this.big>6000?2500:700);await this.moved(im,t)}
+      return;
+    }
+    if(this.state!=='ready'&&t-this.busy>200)this.set('ready');
+    if(D.n>=9&&!(P&&this.calm(D,P)))this.move=t;
+    /* volée finie, une main est passée, puis le calme : on repart, sans rien demander */
+    if(this.done&&this.list.length&&this.busy>this.last&&t-this.busy>1100){const q=t-Math.max(this.busy,this.move);if(this.lost||D.n>=25&&(this.taken(D)===1&&q>700||t-this.busy>2200))return this.clear(im,c,t)}
+    /* validée, quelqu'un est passé, tout est calme et rien n'a été conclu : on regarde franchement si les flèches sont là */
+    if(this.done&&this.list.length&&this.busy>this.last&&t-Math.max(this.busy,this.move)>1500&&!(t<this.look)){
+      this.look=t+1500;if(await this.verify(im)>0)c=this.c=f.coarse(im.data);const k=this.there(c);
+      if(k===0||k<1&&(this.vague||D.n>=25))return this.clear(im,c,t);
+      if(this.H!==this.ref.H){this.snap(im,c,t);this.prev=null;return}
+    }
+    if(D.n<9){
+      this.wait=0;this.odd=0;this.chg=0;if(t-this.busy>300&&!(this.pool.length&&t-this.pool.at(-1).t<60)){this.pool.push({im,t});if(this.pool.length>4)this.pool.shift()}
+      if(this.fix)await this.refine(im,c,t);
+      /* cible vide et calme : le calage est-il toujours juste ? */
+      else if((!this.list.length||this.doubt)&&t>this.chk&&t-this.busy>1200&&!this.ep&&!this.drop){this.chk=1/0;this.doubt=false;if(await this.verify(im)>0){this.snap(im,f.coarse(im.data),t);if(!this.list.length)this.empty=this.ref;this.pool=[];this.prev=null}}
+      else if(t-this.ref.t>700&&t-this.busy>500&&this.pool.length>3){
+        const a=mean(this.pool.map(q=>q.im)),k=f.coarse(a.data);
+        /* flèche vue de bout, ou sombre sur fond sombre : presque rien ne change, le réseau tranche avant d'oublier l'ancienne image */
+        if(await this.faint(a,k,t))return;
+        if(t-this.ref.t>1200)this.snap(a,k,t)}   /* suit la lumière */
+      return;
+    }
+    this.chg||=t;const calm=P&&this.calm(D,P);
+    if(!P||t-this.busy<200||t-this.last<350||!calm&&t-Math.max(this.chg,this.busy,this.last)<600)return;   /* lumière qui scintille : n'attend pas plus de 0,6 s */
+    if(calm&&await this.fell(im,c,t,D))return;
+    /* des flèches étaient plantées : ont-elles été retirées ? */
+    if(this.list.length&&(await this.gone(im,c,t)||calm&&await this.left(im,c,t,D)))return;
+    if(this.wait>t)return;
+    /* lue en plein vol ou en plein choc : une 2e flèche ne peut pas suivre si vite, on relit la même */
+    const fx=this.fix;if(fx&&!fx.d.sure&&t-fx.t<450)return this.refine(im,c,t);
+    const q=performance.now(),r=await locate(this.ref,im,this.run,this.full,QUICK,this.grid);this.ms=performance.now()-q;this.shot={before:this.ref.im,after:im};
+    if(!r){this.wait=t+300;return}
+    if(fx&&!fx.d.sure&&t-fx.t<1200&&(r.none>.3||r.conf<.6||Math.hypot(r.x-fx.d.x,r.y-fx.d.y)<12))return this.refine(im,c,t);   /* même flèche qui finit de bouger ; sinon c'est la suivante, lancée vite */
+    if(r.none>.6||r.conf<.12&&!this.odd){                            /* ombre, lumière, cible déplacée */
+      if(!this.odd)this.odd=t;this.wait=t+(calm?180:500);if(t-this.odd>900){const e=this.ep;this.ep=null;if(e&&this.thrown(e))this.on.miss?.({how:'lost',guess:r.guess||[r.x,r.y]});   /* quelque chose est resté, illisible : flèche hors cible, au pied, ou cachée */
+      if(this.list.length&&this.busy>this.last)this.lost=this.done||this.taken(D)>0;this.still=t;this.aim(r.H);this.snap(im,f.coarse(im.data),t);if(!this.list.length)this.empty=this.ref;this.odd=0;this.chk=t+500;this.doubt=true}return;
+    }
+    /* lecture hésitante (main, reflet) ou 4e flèche : il faut deux lectures qui concordent */
+    if(r.conf<(this.list.length>2?.6:.35)){const k=this.cand;this.cand={x:r.x,y:r.y,t};if(!k||t-k.t>900||Math.hypot(k.x-r.x,k.y-r.y)>8||this.list.length>2){this.wait=t+160;return}}
+    this.add(r,im,D,t);
+  }
+  spot(D){let b=0;const m=D.m;for(let y=0;y<150;y+=4)for(let x=0;x<150;x+=4){let n=0;for(let j=y;j<Math.min(150,y+8);j++)for(let i=x;i<Math.min(150,x+8);i++)n+=m[j*150+i];if(n>b)b=n}return b}
+  async faint(im,c,t){
+    if(this.list.length>2||t<(this.skip||0))return false;const D=this.fast.changed(c,this.ref.m,8);if(this.spot(D)<4)return false;
+    const r=await locate(this.ref,im,this.run,this.full,QUICK,this.grid);if(!r||r.none>.3||r.conf<.5||this.list.some(d=>Math.hypot(d.x-r.x,d.y-r.y)<4)){this.skip=t+2500;return false}
+    this.shot={before:this.ref.im,after:im};this.add(r,im,D,t);return true;
+  }
+  /* Nouvelle flèche */
+  add(r,im,D,t){
+    if(this.done&&this.busy>this.last){this.list=[];this.marks.clear();this.olds.clear();this.empty=this.ref;this.done=0;this.lost=this.vague=false;this.on.cleared?.()}
+    this.cand=null;this.odd=0;const old=this.ref,d={x:r.x,y:r.y,alt:r.alt,conf:r.conf,sure:r.sure,wire:0,id:++this.id};this.last=t;this.marks.set(d.id,D.m);this.olds.set(d.id,old.m);
+    this.aim(r.H);this.snap(im,this.fast.coarse(im.data),t);this.proof={im,H:r.H};this.prev=null;this.list.push(d);this.on.dart?.(d);this.fix={old,d,t,k:0};
+  }
+  /* Rebond : une petite tache traverse la cible en un éclair, puis tout redevient comme avant */
+  pass(D,t){
+    if(D.n>=25){this.drop=null;if(!this.ep)this.ep={t,max:0,k:0,near:1e9,rest:t-this.still,tight:1e9};const e=this.ep;e.k++;if(D.n>e.max)e.max=D.n;
+      if(D.n<=BIG){let x=0,y=0,q=0;for(let i=0;i<22500;i++)if(D.m[i]){const u=i%150,v=i/150|0;x+=u;y+=v;q+=u*u+v*v}x/=D.n;y/=D.n;e.near=Math.min(e.near,Math.hypot(x-74.5,y-74.5)*3.04);
+        if(D.n>=45)e.tight=Math.min(e.tight,Math.sqrt(Math.max(0,q/D.n-x*x-y*y))/Math.sqrt(D.n));}return}
+    if(D.n>=9)return;
+    const e=this.ep;if(e){this.ep=null;this.still=t;e.d=t-e.t;if(e.d<900&&this.thrown(e))this.drop=t}
+    else if(this.drop&&t-this.drop>350){this.drop=null;this.on.miss?.({how:'bounce'})}
+  }
+  /* Tache compacte (une flèche), pas étalée (lumière qui scintille), ni trop grande (une main), partie d'une image calme */
+  thrown(e){return e.max>=45&&e.max<=800&&e.tight<2.3&&e.rest>300&&e.near<215&&this.last<e.t&&e.t-this.busy>800&&!this.fix}
+  /* Une flèche déjà comptée s'est-elle décrochée ? On relit à l'envers : ce qui était là et n'y est plus */
+  async fell(im,c,t,D){
+    if(!this.list.length||t-this.busy<2500)return false;
+    let d=this.list.at(-1);const old=this.olds.get(d.id);
+    /* l'image est redevenue celle d'avant la dernière flèche */
+    if(!old||this.fast.changed(c,old).n>D.n*.5){
+      /* sinon, une flèche plus ancienne : même empreinte, confirmée en relisant à l'envers (ce qui était là et n'y est plus) */
+      let q=.15;d=null;for(const e of this.list){const m=this.marks.get(e.id);if(!m)continue;let a=0,u=0;for(let i=0;i<m.length;i++){a+=m[i]&&D.m[i]?1:0;u+=m[i]||D.m[i]?1:0}if(a>q*u){q=a/u;d=e}}
+      if(!d)return false;const r=await locate({im,H:this.H},this.ref.im,this.run,this.full,QUICK,this.grid);if(!r||r.x==null||Math.hypot(d.x-r.x,d.y-r.y)>16)return false;
+      /* dans l'autre sens, une nouvelle flèche explique mieux le changement : la voisine n'est pas tombée, elle est cachée */
+      const n=await locate(this.ref,im,this.run,this.full,QUICK,this.grid);if(n&&n.none<.3&&n.none<=r.none+.1)return false;
+    }
+    this.list=this.list.filter(q=>q!==d);this.fix=null;this.snap(im,c,t);this.prev=null;this.ep=null;this.last=t;if(!this.list.length)this.empty=this.ref;this.on.fell?.({id:d.id});return true;
+  }
+  /* Refait le calage complet sur l'image actuelle. Renvoie l'écart corrigé en mm (0 : rien à changer). Le sens du 20 choisi par le joueur est gardé */
+  async verify(im,far=0){
+    let r=null;try{r=await this.cal?.(im)}catch{}if(!r||!(r.n>=(far?45:30)&&r.err<4.5&&r.conf>.5))return 0;
+    const at=H=>CORNERS.map(c=>project(H,...c)),old=at(this.H),mm=340/Math.max(Math.hypot(old[0][0]-old[2][0],old[0][1]-old[2][1]),Math.hypot(old[1][0]-old[3][0],old[1][1]-old[3][1]));let best=null;
+    for(let k=0;k<20;k++){const a=k*Math.PI/10,s=Math.sin(a),o=Math.cos(a),h=r.H,H=[h[0]*o+h[1]*s,h[1]*o-h[0]*s,h[2],h[3]*o+h[4]*s,h[4]*o-h[3]*s,h[5],h[6]*o+h[7]*s,h[7]*o-h[6]*s,h[8]],d=Math.max(...at(H).map((p,i)=>Math.hypot(p[0]-old[i][0],p[1]-old[i][1])))*mm;if(!best||d<best.d)best={d,H}}
+    if(best.d<Math.max(2,far))return 0;this.aim(best.H);this.grid=null;try{this.grid=measure(im,this.H)}catch{}return best.d;
+  }
+  /* Téléphone déplacé : se recale seul, les flèches déjà lues restent comptées */
+  async moved(im,t){if(await this.verify(im,5)>0){const c=this.fast.coarse(im.data);
+    if(this.list.length){const k=this.there(c);if(k===0){this.big=t;return this.clear(im,c,t)}this.vague=true}
+    this.snap(im,c,t);if(!this.list.length)this.empty=this.ref;this.prev=null;this.fix=null;this.ep=this.drop=null;this.big=this.busy=t;this.chk=t+2500;this.set('ready')}}
+  calm(D,P){let x=0;for(let i=0;i<D.m.length;i++)x+=D.m[i]!==P.m[i];return x<=Math.max(9,D.n*.35)}
+  /* Deuxième lecture une fois l'impact amorti : tranche entre les deux */
+  async refine(im,c,t){
+    const f=this.fix;if(t-f.t<320)return;f.k++;if(this.pool.length>1)im=mean(this.pool.map(q=>q.im));const r=await locate(f.old,im,this.run,this.full,this.ms>500?QUICK:this.ms>250?MID:DEEP,this.grid);   /* téléphone lent : relecture courte, la flèche suivante n'attend pas */
+    if(r&&r.none<.6)this.proof={im,H:r.H};
+    if(r&&r.none<.6&&(r.conf>f.d.conf||f.k===1&&r.conf>.3)){Object.assign(f.d,{x:r.x,y:r.y,alt:r.alt,conf:r.conf,sure:r.sure});this.on.fix?.(f.d);this.aim(r.H)}
+    if(f.k>=2||f.d.conf>.8){this.fix=null;if(f.d.conf<DOUBT&&this.list.at(-1)===f.d){this.list.pop();this.marks.delete(f.d.id);this.olds.delete(f.d.id);this.snap(im,this.fast.coarse(im.data),t);if(!this.list.length)this.empty=this.ref;this.on.fell?.({id:f.d.id,gone:true});return}   /* relue, toujours illisible : ce n'était pas une flèche */
+      const k=this.fast.coarse(im.data);this.marks.set(f.d.id,this.fast.changed(k,f.old.m).m);this.snap(im,k,t)}
+  }
+  async gone(im,c,t){
+    const e=this.empty,f=this.fast;if(!e)return false;
+    /* essai rapide, puis après recalage si la cible a bougé */
+    let n=f.changed(c,e.m).n,H=null,cg=c;const now=f.changed(c,this.ref.m).n;
+    if(n>=now*.7&&n>25&&t-(this.tg||-1e9)>700&&t-this.busy<4000){this.tg=t;const r=realign(e.im,im,e.H);if(r){const keep=this.H;this.aim(r.H);const cc=f.coarse(im.data),k=f.changed(cc,e.m).n;if(k<n){n=k;H=r.H;cg=cc}if(!(n<25))this.aim(keep)}}
+    if(n<25||n<now*.12&&this.there(cg)===0){if(H)this.aim(H);if(this.base){const r=realign(this.base.im,im,this.base.H);if(r&&r.res<7){const a=project(r.H,0,-103),b=project(this.H,0,-103),o=project(this.H,0,-93);if(Math.hypot(a[0]-b[0],a[1]-b[1])<Math.hypot(o[0]-b[0],o[1]-b[1])*1.2)this.aim(r.H)}}   /* ancrage : pas de dérive au fil de la partie */
+      this.list=[];this.fix=null;this.snap(im,f.coarse(im.data),t);this.empty=this.ref;this.prev=null;this.chk=t+1500;this.done=0;this.lost=this.vague=false;this.set('ready');this.on.cleared?.();return true}
+    return false;
+  }
+  /* Une flèche était déjà plantée au calage : la cible vide ne ressemble pas à l'image de départ. Une main est passée et une flèche comptée n'est plus là : c'est un retrait */
+  async left(im,c,t,D){
+    if(!(this.busy>this.last)||t-this.busy>9000)return false;
+    if(this.lk!==this.busy){
+      if(!this.list.some(d=>{const m=this.marks.get(d.id);let a=0,u=0;if(m)for(let i=0;i<m.length;i++)if(m[i]){u++;a+=D.m[i]}return a>u*.1}))return false;
+      const r=await locate({im,H:this.H},this.ref.im,this.run,this.full,QUICK,this.grid);if(!r||r.none>.5)return false;
+      /* ce n'est pas une flèche comptée : celle d'avant le calage, si la lecture à l'envers est la plus nette */
+      if(!this.list.some(d=>Math.hypot(d.x-r.x,d.y-r.y)<20)){const n=await locate(this.ref,im,this.run,this.full,QUICK,this.grid);if(n&&n.none<=r.none)return false}this.lk=this.busy;
+    }
+    if(t-this.busy<1500)return true;               /* retirées une par une : attend la dernière */
+    this.clear(im,c,t);return true;
+  }
+  /* Photo de la volée : gros plan carré autour des pointes, et leur place dans l'image (0 à 1) */
+  photo(L){
+    const q=this.proof;if(!q)return null;const raw=this.grid?.raw||((x,y)=>[x,y]),P=L.filter(([x,y])=>Math.hypot(x,y)<215).map(([x,y])=>project(q.H,...raw(x,y)));if(!P.length)return null;
+    const R=[0,1].map(i=>[Math.min(...P.map(p=>p[i])),Math.max(...P.map(p=>p[i]))]),e=[[0,-170],[170,0],[0,170],[-170,0]].map(p=>project(q.H,...p)),D=Math.max(Math.hypot(e[0][0]-e[2][0],e[0][1]-e[2][1]),Math.hypot(e[1][0]-e[3][0],e[1][1]-e[3][1]));
+    const{width:W,height:H,data}=q.im,S=Math.round(Math.min(W,H,Math.max(D*.42,(R[0][1]-R[0][0])+D*.24,(R[1][1]-R[1][0])+D*.24))),at=(r,m)=>Math.round(Math.max(0,Math.min(m-S,(r[0]+r[1]-S)/2))),x=at(R[0],W),y=at(R[1],H),o=new Uint8ClampedArray(S*S*4);
+    for(let j=0;j<S;j++)o.set(data.subarray(((y+j)*W+x)*4,((y+j)*W+x+S)*4),j*S*4);
+    return{S,data:o,p:L.map(([u,v])=>{if(Math.hypot(u,v)>=215)return null;const[a,b]=project(q.H,...raw(u,v));return[(a-x)/S,(b-y)/S]})};
+  }
+  /* Grand changement qui dure : téléphone ou cible déplacés */
+  async recover(im,t){const r=realign((this.list.length?this.ref:this.empty).im,im,this.ref.H);if(r&&r.res<9){this.aim(r.H);const c=this.fast.coarse(im.data);if(this.fast.changed(c,this.ref.m).n<22500*.05){this.snap(im,c,t);this.prev=null}}}
+}
