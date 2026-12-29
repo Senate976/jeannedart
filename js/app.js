@@ -27,8 +27,8 @@ $('#mno').onclick=()=>shut(onNo);$('#myes').onclick=()=>shut(onYes);
 function say(t){if(!setup.voice||!t)return;t=t.replace(/\bbust\b/gi,'Beust');try{if(window.DVAndroid)return window.DVAndroid.speak(t);const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';u.rate=1.05;speechSynthesis.cancel();speechSynthesis.speak(u)}catch{}}
 
 /* ---------- Accueil ---------- */
-const setup={game:'x01',mode:'local',count:1,players:[{name:'',type:'human'},{name:'',type:'human'},{name:'',type:'human'},{name:'',type:'human'}],rules:{},cam:true,voice:true,pad:true,auto:false,col:'#FFD60A',night:false,...load(K.setup,{})};
-if((setup.v||0)<2){setup.v=2;setup.pad=true}   /* sans caméra, les points se notent par défaut au pavé */
+const setup={game:'x01',mode:'local',count:1,players:[{name:'',type:'human'},{name:'',type:'human'},{name:'',type:'human'},{name:'',type:'human'}],rules:{},cam:true,voice:true,pad:true,auto:true,col:'#FFD60A',night:false,...load(K.setup,{})};
+if((setup.v||0)<2){setup.v=2;setup.pad=true}if(setup.v<3){setup.v=3;setup.auto=true}   /* retirer ses flèches valide la volée */   /* sans caméra, les points se notent par défaut au pavé */
 setup.rules={...DEFAULT_RULES,...setup.rules};if(setup.rules.out==='master')setup.rules.out='double';
 if(setup.mode==='solo'){setup.mode='local';setup.count=1;setup.players[0]={name:setup.players[0].name||setup.me||'',type:'human'}}   /* réglage d'avant la 6.9 */
 const RULES={
@@ -495,7 +495,7 @@ function onCleared(){if(screen==='test'){T.vol=[];renderTest();return}if(late.le
   /* flèches retirées : ce que la caméra n'a pas vu devient un 0 à confirmer */
   if(canInput()&&pend.length&&pend.some(p=>p.auto))while(pend.length<3&&!preview(st,pend).turn.done)pend.push(ZERO());off=!anim&&mine()&&pend.length>0&&preview(st,pend).turn.done;live();render();
   if(canInput()&&pend.length){clearTimeout(tsay);tellDoubt()}tellReady();autoValid()}
-/* Réglage « validation automatique » : flèches retirées et aucun doute, la volée est validée. Fin de manche et doutes se confirment toujours */
+/* Validation automatique (d'origine, se coupe dans les réglages) : flèches retirées et aucun doute, la volée est validée. Fin de manche et doutes se confirment toujours */
 let held=false;
 function autoValid(){if(setup.auto&&off&&!held&&!wk&&!pad&&sel<0&&canInput()&&pend.length&&!doubts().length&&preview(st,pend).turn.done)valid()}
 function valid(){if(!canInput()||(!pend.length&&!confirmEmpty()))return;clearTimeout(tsay);const d=pend.map(({n,m,v,x,y,est})=>x==null||est?{n,m,v}:{n,m,v,x,y});const auto=pend.some(p=>p.auto);if(M.net)net?.send({t:'vol',id:M.id,n:M.log.length,d});commit(d);if(M.net&&auto)sendPhoto()}
@@ -642,11 +642,11 @@ function renderCam(){
   else if(camState==='moved'){t='Cible perdue';w=true}
   else if(camState==='seek'){t='Cible masquée';w=true}
   else if(needClear){t=OUT;w=true}
-  else if(preview(st,pend).turn.done)t=doubts().length?'À confirmer':'Valide';
+  else if(preview(st,pend).turn.done)t=doubts().length?'À confirmer':setup.auto&&!off&&!held?OUT:'Valide';
   else t=camState==='init'?'Un instant':camState==='busy'?'Cible masquée':'Prêt';
   el.textContent=t;el.classList.toggle('warn',w);
   /* image inutilisable : on le voit aussi de loin, sur la vidéo */
-  const pn=cam.video.closest('.pane'),off=cam.live&&!st.over&&(camState==='moved'||camState==='seek');if(pn){pn.classList.toggle('off',off);pn.dataset.off=camState==='moved'?'Cible perdue':'Cible masquée'}
+  const pn=cam.video.closest('.pane'),hid=cam.live&&!st.over&&(camState==='moved'||camState==='seek');if(pn){pn.classList.toggle('off',hid);pn.dataset.off=camState==='moved'?'Cible perdue':'Cible masquée'}
   cam.idle=!mine()&&!anim&&!needClear&&!cam.n&&camState==='ready';
   $('#empty').hidden=!(cam.live&&mine()&&(needClear||camState==='moved'));
   $('#empty').innerHTML=camState==='moved'?'Recaler la caméra':'La cible est vide';

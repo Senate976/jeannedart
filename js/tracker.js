@@ -38,7 +38,7 @@ function read({logits:l,off:o},n,half,cx,cy,prior,hitAt){
     if(t&&q/S<.005)break;(more.length||cand.length>2||t&&q/S<.04?more:cand).push({p,w:q/S})}
   return{x,y,none:v[m]/S,bag,top,cand,more,peak:v[k]/S};
 }
-const AL=.64,SURE=.6,BIG=1600,DOUBT=.15;
+const ARM=1000,AL=.64,SURE=.6,BIG=1600,DOUBT=.15;
 /* before {im,H} et image après -> {x,y,conf,none,H,move} */
 export async function locate(before,after,run,full,vote=QUICK,grid=null){
   const fix=grid?.fix||((x,y)=>[x,y]),hitAt=(x,y)=>hit0(...fix(x,y));   /* score lu sur les vrais fils */
@@ -63,7 +63,7 @@ export class Live{
   /* hand : sens du 20 choisi à la main par le joueur, on n'y touche pas */
   constructor(H,W,h,on,full,run,cal,hand=false){Object.assign(this,{W,h,on,full,run,cal,hand});this.fast=new Fast(CORNERS.map(c=>project(H,...c)),W,h,{},full);this.H=H;this.id=0;this.reset()}
   get darts(){return this.list}
-  reset(){this.ref=null;this.empty=null;this.marks=new Map();this.olds=new Map();this.pool=[];this.list=[];this.hist=[];this.warm=0;this.seen=0;this.n=0;this.fix=null;this.busy=-1e9;this.big=0;this.last=-1e9;this.wait=0;this.ep=this.drop=null;this.still=0;this.done=0;this.lost=this.vague=false;this.move=-1e9;this.set('init')}
+  reset(){this.ref=null;this.empty=null;this.marks=new Map();this.olds=new Map();this.pool=[];this.list=[];this.hist=[];this.warm=0;this.seen=0;this.n=0;this.fix=null;this.busy=-1e9;this.big=0;this.last=-1e9;this.wait=0;this.ep=this.drop=null;this.still=0;this.done=0;this.lost=this.vague=false;this.move=this.arm=this.clr=-1e9;this.off=0;this.set('init')}
   /* Volée validée : dès que la main est passée, la cible est considérée comme vidée, même si une flèche était cachée */
   over(){if(!this.list.length)return this.on.cleared?.();this.done=1}
   /* Les flèches comptées sont-elles encore plantées ? Leur place est comparée à la cible vide, le reste de la cible sert de témoin (lumière, léger décalage). 1 : oui, 0 : non, .5 : on ne sait pas */
@@ -73,7 +73,7 @@ export class Live{
     for(let i=0;i<22500;i++)if(!U[i]){on++;o+=D.m[i]?1:0}o/=on;this.th=[best,o];
     return best<.12+o?0:best>.45+2*o&&o<.08?1:.5;
   }
-  clear(im,c,t){this.list=[];this.fix=null;this.cand=null;this.ep=this.drop=null;this.odd=0;this.done=0;this.lost=this.vague=false;this.snap(im,c,t);this.empty=this.ref;this.prev=null;this.chk=t+1500;this.set('ready');this.on.cleared?.()}
+  clear(im,c,t){this.list=[];this.fix=null;this.cand=null;this.ep=this.drop=null;this.odd=0;this.done=0;this.lost=this.vague=false;this.snap(im,c,t);this.empty=this.ref;this.prev=null;this.chk=t+1500;this.off=0;this.clr=t;this.set('ready');this.on.cleared?.()}
   /* Part des flèches comptées dont la place a changé depuis qu'elles sont plantées */
   taken(D){let k=0;for(const d of this.list){const m=this.marks.get(d.id);let a=0,u=0;if(m)for(let i=0;i<m.length;i++)if(m[i]){u++;a+=D.m[i]}if(a>u*.3)k++}return k/this.list.length}
   set(s){if(this.state!==s){this.state=s;this.on.state?.(s)}}
@@ -89,6 +89,8 @@ export class Live{
       this.snap(im,c,t);this.empty=this.ref;this.base??=this.ref;if(!this.grid)try{this.grid=measure(im,this.H)}catch{}this.hist=[];this.prev=null;this.set('ready');return;
     }
     const D=this.diff(c,this.ref),P=this.prev;this.prev=D;this.n=D.n;this.mask=D.m;this.pass(D,t);
+    /* un bras devant la cible, même fin : bien plus grand qu'une flèche, et il bouge */
+    if(D.n>ARM&&!(P&&this.calm(D,P)))this.arm=t;
     if(D.n>22500*.16){
       if(this.list.length&&P&&this.calm(D,P)&&await this.gone(im,c,t))return;   /* retrait de flèches très visibles */
       if(t-this.busy>500)this.big=t;this.busy=t;this.fix=null;const q=P&&this.calm(D,P);this.hold=q?this.hold||t:0;this.set(t-this.big>4000&&q?'moved':q&&t-this.hold>600?'seek':'busy');
@@ -101,7 +103,10 @@ export class Live{
     /* volée finie, une main est passée, puis le calme : on repart, sans rien demander */
     if(this.done&&this.list.length&&this.busy>this.last&&t-this.busy>1100){const q=t-Math.max(this.busy,this.move);if(this.lost||D.n>=25&&(this.taken(D)===1&&q>700||t-this.busy>2200))return this.clear(im,c,t)}
     /* validée, quelqu'un est passé, tout est calme et rien n'a été conclu : on regarde franchement si les flèches sont là */
-    if(this.done&&this.list.length&&this.busy>this.last&&t-Math.max(this.busy,this.move)>1500&&!(t<this.look)){
+    const hand=Math.max(this.busy,this.arm);
+    /* une flèche comptée a été retirée à la main : la volée est finie. Les autres peuvent encore partir, elles ne compteront pas */
+    if(this.off&&this.list.length&&t-Math.max(hand,this.move)>(this.off<this.list.length?1300:700))return this.clear(im,c,t);
+    if(this.done&&this.list.length&&hand>this.last&&t-Math.max(hand,this.move)>1500&&!(t<this.look)){
       this.look=t+1500;if(await this.verify(im)>0)c=this.c=f.coarse(im.data);const k=this.there(c);
       if(k===0||k<1&&(this.vague||D.n>=25))return this.clear(im,c,t);
       if(this.H!==this.ref.H){this.snap(im,c,t);this.prev=null;return}
@@ -131,21 +136,33 @@ export class Live{
     if(fx&&!fx.d.sure&&t-fx.t<1200&&(r.none>.3||r.conf<.6||Math.hypot(r.x-fx.d.x,r.y-fx.d.y)<12))return this.refine(im,c,t);   /* même flèche qui finit de bouger ; sinon c'est la suivante, lancée vite */
     if(r.none>.6||r.conf<.12&&!this.odd){                            /* ombre, lumière, cible déplacée */
       if(!this.odd)this.odd=t;this.wait=t+(calm?180:500);if(t-this.odd>900){const e=this.ep;this.ep=null;if(e&&this.thrown(e))this.on.miss?.({how:'lost',guess:r.guess||[r.x,r.y]});   /* quelque chose est resté, illisible : flèche hors cible, au pied, ou cachée */
-      if(this.list.length&&this.busy>this.last)this.lost=this.done||this.taken(D)>0;this.still=t;this.aim(r.H);this.snap(im,f.coarse(im.data),t);if(!this.list.length)this.empty=this.ref;this.odd=0;this.chk=t+500;this.doubt=true}return;
+      if(this.list.length&&Math.max(this.busy,this.arm)>this.last){const k=this.taken(D)>0;if(k)this.off++;this.lost=this.done||k}this.still=t;this.aim(r.H);this.snap(im,f.coarse(im.data),t);if(!this.list.length)this.empty=this.ref;this.odd=0;this.chk=t+500;this.doubt=true}return;
     }
-    /* lecture hésitante (main, reflet) ou 4e flèche : il faut deux lectures qui concordent */
-    if(r.conf<(this.list.length>2?.6:.35)){const k=this.cand;this.cand={x:r.x,y:r.y,t};if(!k||t-k.t>900||Math.hypot(k.x-r.x,k.y-r.y)>8||this.list.length>2){this.wait=t+160;return}}
+    /* un bras est passé : flèche plantée, ou flèche qu'on retire ? */
+    if(await this.pulled(im,r,t)){this.wait=t+150;return}
+    /* image qui bouge encore (bras qui arrive), lecture hésitante ou 4e flèche : il faut deux lectures qui concordent */
+    if(!calm||r.conf<(this.list.length>2?.6:.35)){const k=this.cand;this.cand={x:r.x,y:r.y,t};if(!k||t-k.t>900||Math.hypot(k.x-r.x,k.y-r.y)>8||this.list.length>2){this.wait=t+160;return}}
     this.add(r,im,D,t);
+  }
+  /* On relit à l'envers : si « avant » montre mieux une flèche que « maintenant », elle vient d'être retirée. Elle ne compte pas, et l'image de référence suit */
+  async pulled(im,r,t){
+    const hand=Math.max(this.arm,this.busy);if(!(hand>this.last||this.done||t-this.clr<12000))return false;
+    if(t-hand<450)return true;                                       /* le bras est encore là, ou vient de partir */
+    const v=await locate({im,H:r.H},this.ref.im,this.run,this.full,QUICK,this.grid),odd=q=>q.none+(q.b?.none??1);
+    globalThis.__p?.(r,v,t);
+    if(!v||odd(v)>2*odd(r))return false;   /* une vraie flèche est toujours nettement plus lisible dans le bon sens */
+    this.off++;if(!this.list.length)this.clr=t;this.aim(r.H);this.snap(im,this.fast.coarse(im.data),t);this.prev=null;this.cand=null;this.odd=0;this.ep=this.drop=null;return true;
   }
   spot(D){let b=0;const m=D.m;for(let y=0;y<150;y+=4)for(let x=0;x<150;x+=4){let n=0;for(let j=y;j<Math.min(150,y+8);j++)for(let i=x;i<Math.min(150,x+8);i++)n+=m[j*150+i];if(n>b)b=n}return b}
   async faint(im,c,t){
     if(this.list.length>2||t<(this.skip||0))return false;const D=this.fast.changed(c,this.ref.m,8);if(this.spot(D)<4)return false;
     const r=await locate(this.ref,im,this.run,this.full,QUICK,this.grid);if(!r||r.none>.3||r.conf<.5||this.list.some(d=>Math.hypot(d.x-r.x,d.y-r.y)<4)){this.skip=t+2500;return false}
+    if(await this.pulled(im,r,t))return true;
     this.shot={before:this.ref.im,after:im};this.add(r,im,D,t);return true;
   }
   /* Nouvelle flèche */
   add(r,im,D,t){
-    if(this.done&&this.busy>this.last){this.list=[];this.marks.clear();this.olds.clear();this.empty=this.ref;this.done=0;this.lost=this.vague=false;this.on.cleared?.()}
+    if(this.done&&this.busy>this.last){this.list=[];this.marks.clear();this.olds.clear();this.empty=this.ref;this.done=0;this.off=0;this.lost=this.vague=false;this.on.cleared?.()}
     this.cand=null;this.odd=0;const old=this.ref,d={x:r.x,y:r.y,alt:r.alt,conf:r.conf,sure:r.sure,wire:0,id:++this.id};this.last=t;this.marks.set(d.id,D.m);this.olds.set(d.id,old.m);
     this.aim(r.H);this.snap(im,this.fast.coarse(im.data),t);this.proof={im,H:r.H};this.prev=null;this.list.push(d);this.on.dart?.(d);this.fix={old,d,t,k:0};
   }
@@ -162,7 +179,7 @@ export class Live{
   thrown(e){return e.max>=45&&e.max<=800&&e.tight<2.3&&e.rest>300&&e.near<215&&this.last<e.t&&e.t-this.busy>800&&!this.fix}
   /* Une flèche déjà comptée s'est-elle décrochée ? On relit à l'envers : ce qui était là et n'y est plus */
   async fell(im,c,t,D){
-    if(!this.list.length||t-this.busy<2500)return false;
+    if(!this.list.length||t-Math.max(this.busy,this.arm)<4000||this.off)return false;   /* une main vient de passer : retrait, pas chute */
     let d=this.list.at(-1);const old=this.olds.get(d.id);
     /* l'image est redevenue celle d'avant la dernière flèche */
     if(!old||this.fast.changed(c,old).n>D.n*.5){
@@ -207,7 +224,7 @@ export class Live{
     let n=f.changed(c,e.m).n,H=null,cg=c;const now=f.changed(c,this.ref.m).n;
     if(n>=now*.7&&n>25&&t-(this.tg||-1e9)>700&&t-this.busy<4000){this.tg=t;const r=realign(e.im,im,e.H);if(r){const keep=this.H;this.aim(r.H);const cc=f.coarse(im.data),k=f.changed(cc,e.m).n;if(k<n){n=k;H=r.H;cg=cc}if(!(n<25))this.aim(keep)}}
     if(n<25||n<now*.12&&this.there(cg)===0){if(H)this.aim(H);if(this.base){const r=realign(this.base.im,im,this.base.H);if(r&&r.res<7){const a=project(r.H,0,-103),b=project(this.H,0,-103),o=project(this.H,0,-93);if(Math.hypot(a[0]-b[0],a[1]-b[1])<Math.hypot(o[0]-b[0],o[1]-b[1])*1.2)this.aim(r.H)}}   /* ancrage : pas de dérive au fil de la partie */
-      this.list=[];this.fix=null;this.snap(im,f.coarse(im.data),t);this.empty=this.ref;this.prev=null;this.chk=t+1500;this.done=0;this.lost=this.vague=false;this.set('ready');this.on.cleared?.();return true}
+      this.list=[];this.fix=null;this.snap(im,f.coarse(im.data),t);this.empty=this.ref;this.prev=null;this.chk=t+1500;this.done=0;this.lost=this.vague=false;this.off=0;this.clr=t;this.set('ready');this.on.cleared?.();return true}
     return false;
   }
   /* Une flèche était déjà plantée au calage : la cible vide ne ressemble pas à l'image de départ. Une main est passée et une flèche comptée n'est plus là : c'est un retrait */
