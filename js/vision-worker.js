@@ -18,11 +18,11 @@ self.onmessage=e=>{const m=e.data;busy=busy.then(()=>handle(m)).catch(x=>{postMe
 async function handle(m){
   if(m.k==='detect'){
     const i=im(m);let l=0,n=0;for(let k=0;k<i.data.length;k+=4*97){l+=i.data[k]+i.data[k+1]+i.data[k+2];n+=3}l/=n;
-    if(m.taps){const r=fromTaps(m.taps,i);return postMessage({k:'detect',pts:r?.pts,score:r?.score??0,ok:!!r?.ok,light:l})}
+    if(m.taps){const r=fromTaps(m.taps,i);return postMessage({k:'detect',pts:r?.pts,score:r?.score??0,ok:!!r?.ok,sure:true,light:l})}
     const t=performance.now(),r=l<12?null:await calibrate(i,run);
-    postMessage({k:'detect',pts:r&&CORNERS.map(c=>project(r.H,...c)),score:r?r.conf:0,ok:!!r&&r.n>=24&&r.err<4.5&&r.conf>.5,light:l,n:r?.n??0,ms:performance.now()-t});
+    postMessage({k:'detect',pts:r&&CORNERS.map(c=>project(r.H,...c)),score:r?r.conf:0,ok:!!r&&r.n>=24&&r.err<4.5,sure:!!r?.sure,strong:!!r?.strong,light:l,n:r?.n??0,ms:performance.now()-t});
   }
-  else if(m.k==='init'){postMessage({k:'state',s:'init'});await warm(...HOT);T=new Live(homography(m.pts),m.W,m.H,{dart:d=>postMessage({k:'dart',d}),fix:d=>postMessage({k:'fix',d}),cleared:()=>postMessage({k:'cleared'}),miss:d=>postMessage({k:'miss',d}),fell:d=>postMessage({k:'fell',d}),state:s=>postMessage({k:'state',s})},m.full,run,i=>calibrate(i,run))}
+  else if(m.k==='init'){postMessage({k:'state',s:'init'});await warm(...HOT);T=new Live(homography(m.pts),m.W,m.H,{dart:d=>postMessage({k:'dart',d}),fix:d=>postMessage({k:'fix',d}),cleared:()=>postMessage({k:'cleared'}),top:p=>postMessage({k:'top',p}),miss:d=>postMessage({k:'miss',d}),fell:d=>postMessage({k:'fell',d}),state:s=>postMessage({k:'state',s})},m.full,run,(i,H)=>calibrate(i,run,H),m.hand)}
   else if(m.k==='warm')await warm(...HOT);
   else if(m.k==='reset')T?.reset();
   else if(m.k==='over')T?.over();

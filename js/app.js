@@ -1,6 +1,6 @@
 import{ORDER,RAD,CR,aimPoint,hitAt,lab,newState,applyDart,playVolley,nextTurn,replay,preview,finishRoute,cleanVolley,canWin,TRAIN,aiVolley,newForm,isAI,lvl,LV,DEFAULT_RULES}from'./core.js';import{aimed,odds,bestDoubles,weakDouble,KEEP}from'./aim.js';import{clip}from'./clip.js';
 import{homography,project,rotate}from'./vision.js';
-import{Camera}from'./camera.js';import{Net,MAXP,newCode,cleanCode,testNet}from'./net.js';import{SITE}from'./config.js';import{club,NAV}from'./club.js';
+import{Camera,sameUp}from'./camera.js';import{Net,MAXP,newCode,cleanCode,testNet}from'./net.js';import{SITE}from'./config.js';import{club,NAV}from'./club.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},save=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -32,47 +32,45 @@ if((setup.v||0)<2){setup.v=2;setup.pad=true}   /* sans caméra, les points se no
 setup.rules={...DEFAULT_RULES,...setup.rules};if(setup.rules.out==='master')setup.rules.out='double';
 if(setup.mode==='solo'){setup.mode='local';setup.count=1;setup.players[0]={name:setup.players[0].name||setup.me||'',type:'human'}}   /* réglage d'avant la 6.9 */
 const RULES={
-  legs:['Manches',[[1,1],[2,2],[3,3],[4,4],[5,5]]],
+  legs:['Manches à gagner',[[1,1],[2,2],[3,3],[4,4],[5,5]]],
   start:['Départ',[[301,301],[501,501],[701,701]]],in:['Entrée',[['straight','Libre'],['double','Double']]],out:['Sortie',[['double','Double'],['straight','Libre']]],tips:['Suggestions de finish',[[true,'Oui'],[false,'Non']]],
   cricket:['Points',[['standard','Standard'],['cutthroat','Cut-throat'],['nopoints','Sans points']]],
   clockStart:['Départ',[['1','1'],['bull','Bull']]],clockEnd:['Fin',[['20','20'],['bull','Bull']]],
   clockZone:['Segments',[['all','Tous'],['double','Doubles'],['triple','Triples']]],clockBonus:['Doubles, triples',[[true,'+2, +3'],[false,'+1']]]};
-const RSET={x01:['legs','start','in','out','tips'],cricket:['legs','cricket'],clock:['legs','clockStart','clockEnd','clockZone','clockBonus']};
+const RSET={x01:['start','legs','in','out','tips'],cricket:['legs','cricket'],clock:['legs','clockStart','clockEnd','clockZone','clockBonus']};
 const rset=()=>RSET[setup.game].filter(k=>k!=='clockBonus'||setup.rules.clockZone==='all');
-const segHTML=(k,opts,v)=>`<div class="seg" data-r="${k}">${opts.map(([a,l])=>`<button data-v="${a}" class="${String(a)===String(v)?'on':''}">${l}</button>`).join('')}</div>`;
+const segHTML=(k,opts,v)=>`<div class="blk" role="group" aria-label="${RULES[k][0]}" data-r="${k}">${opts.map(([a,l])=>`<button data-v="${a}" class="${String(a)===String(v)?'on':''}" aria-pressed="${String(a)===String(v)}">${l}</button>`).join('')}</div>`;
+/* deux règles à deux choix tiennent côte à côte */
+const HALF=new Set(['in','out','clockStart','clockEnd']);
 const GAMES=['x01','cricket','clock'];
-const bars=l=>`<span class="lv" aria-hidden="true">${[1,2,3,4,5].map(k=>`<i class="${k<=l?'on':''}"></i>`).join('')}</span>`;
 /* Règles choisies, en quelques mots */
-const rsum=()=>rsumOf(setup.game,setup.rules),rsumOf=(game,rules)=>RSET[game].filter(k=>k!=='start').map(k=>{const v=rules[k];return k==='legs'?v+(v>1?' manches':' manche'):k==='in'?(v==='double'?'entrée double':''):k==='out'?{double:'sortie double',master:'sortie double ou triple',straight:'sortie libre'}[v]:k==='cricket'?{standard:'standard',cutthroat:'cut-throat',nopoints:'sans points'}[v]:k==='tips'?(v?'':'sans aide'):k==='clockEnd'?rules.clockStart+' à '+v:k==='clockZone'?{double:'doubles',triple:'triples'}[v]:''}).filter(Boolean).join(' · ');
+const rsumOf=(game,rules)=>RSET[game].filter(k=>k!=='start').map(k=>{const v=rules[k];return k==='legs'?v+(v>1?' manches':' manche'):k==='in'?(v==='double'?'entrée double':''):k==='out'?{double:'sortie double',master:'sortie double ou triple',straight:'sortie libre'}[v]:k==='cricket'?{standard:'standard',cutthroat:'cut-throat',nopoints:'sans points'}[v]:k==='tips'?(v?'':'sans aide'):k==='clockEnd'?rules.clockStart+' à '+v:k==='clockZone'?{double:'doubles',triple:'triples'}[v]:''}).filter(Boolean).join(' · ');
 {const c=load(K.cur);if(c?.net&&c.cfg?.players?.some(p=>p.seat==null))save(K.cur,null)}   /* match en ligne d'avant la 6.17 */
+const pick=(q,v)=>$$(q+' button').forEach(b=>{const o=b.dataset.v===String(v);b.classList.toggle('on',o);b.setAttribute('aria-pressed',o)});
+const known=i=>Object.values(stats.players).map(a=>a.name).filter(n=>!(i<0?[{name:setup.me||''}]:setup.players.slice(0,setup.count)).some(q=>key(q.name||'')===key(n))).slice(0,6);
 function renderHome(){
   const c=load(K.cur),r=$('#resume');r.hidden=!c?.log?.length;if(!r.hidden){r.innerHTML=`<button class="go2" data-go2 aria-label="Reprendre la partie"><span>Reprendre</span><em>${esc(gname({...DEFAULT_RULES,...c.cfg})+' · '+c.cfg.players.map(p=>p.name).join(', '))}</em></button><button class="rb" data-drop aria-label="Supprimer la partie en pause">${ic('x')}</button>`}
   $('#games').innerHTML=GAMES.map(k=>`<button data-g="${k}" class="${setup.game===k?'on':''}" aria-pressed="${setup.game===k}">${k==='x01'?'X01':k==='cricket'?'Cricket':'Clock'}</button>`).join('');
-  $$('#mode button').forEach(b=>{const o=b.dataset.v===setup.mode;b.classList.toggle('on',o);b.setAttribute('aria-pressed',o)});
-  const on=setup.mode==='online',loc=setup.mode==='local';$('#how').classList.toggle('nope',!!setup.cam);for(const b of $('#how').querySelectorAll('button')){b.disabled=!!setup.cam;const o=(b.dataset.v==='1')===!!setup.pad;b.classList.toggle('on',o);b.setAttribute('aria-pressed',o)}$('#who1').style.setProperty('--n',Math.min(4,setup.count+1));$('#onlinebox').hidden=!on;startLabel();
-  const L=loc?setup.players.slice(0,setup.count):[{name:setup.me||'',type:'human'}];
-  $('#crew').innerHTML=L.map((p,i)=>`<button class="row" data-p="${loc?i:-1}">${ic(isAI(p)?'bot':'user')}<span>${esc(p.name||(isAI(p)?LV[lvl(p)].n:'Joueur '+(i+1)))}</span><em>${isAI(p)?bars(lvl(p)):p.name?'':'Pseudo'}</em>${ic('go')}</button>`).join('')+(loc&&setup.count<4?`<button class="row add" data-add>${ic('plus')}<span>Ajouter un joueur</span></button>`:'');
-  $('#rsum').textContent=(setup.game==='x01'?setup.rules.start+' · ':'')+rsum();$('#usecam').setAttribute('aria-checked',!!setup.cam);
+  const loc=setup.mode!=='online';pick('#mode',loc?'local':'online');pick('#how',setup.cam?'cam':setup.pad?1:0);
+  $('#nb').hidden=!loc;$('#nb').innerHTML=[1,2,3,4].map(n=>`<button data-v="${n}">${n}</button>`).join('');pick('#nb',setup.count);$('#onlinebox').hidden=loc;
+  const fld=(i,n)=>`<input type="text" class="fld" id="${i<0?'me':'n'+i}" value="${esc(n||'')}" placeholder="${i<0?'Ton pseudo':'Joueur '+(i+1)}" maxlength="14" autocomplete="off" enterkeyhint="done" aria-label="${i<0?'Ton pseudo':'Pseudo du joueur '+(i+1)}">`;
+  $('#crew').innerHTML=(loc?setup.players.slice(0,setup.count).map((p,i)=>{const a=isAI(p);return`<div class="pl" data-p="${i}"><b>${i+1}</b>${a?`<div class="blk lvls" role="group" aria-label="Niveau du bot">${[1,2,3,4,5].map(l=>`<button data-t="ai${l}" class="${lvl(p)===l?'on':''}" aria-pressed="${lvl(p)===l}" aria-label="Bot ${l}, moyenne ${LV[l].avg}">${l}</button>`).join('')}</div>`:fld(i,p.name)}${i||a?`<div class="kind"><button data-t="human" class="${a?'':'on'}" aria-pressed="${!a}" aria-label="Humain">${ic('user')}</button><button data-t="bot" class="${a?'on':''}" aria-pressed="${a}" aria-label="Bot">${ic('bot')}</button></div>`:''}</div>`}).join(''):fld(-1,setup.me));
+  $('#rules').innerHTML=rset().map(k=>`<div class="${HALF.has(k)?'half':''}"><h2 class="lb">${RULES[k][0]}</h2>${segHTML(k,RULES[k][1],setup.rules[k])}</div>`).join('');
+  startLabel();
 }
 /* Code reçu (tapé ou venu d'un lien) : le grand bouton rejoint le match au lieu d'en créer un */
 const codeIn=()=>setup.mode==='online'&&cleanCode($('#code').value).length===6;
-const startLabel=()=>{$('#start').textContent=setup.mode!=='online'?'Jouer':codeIn()?'Rejoindre':'Créer un match';const a=$('#toapp');a.hidden=!(codeIn()&&fromLink&&/Android/.test(navigator.userAgent)&&!window.DVAndroid);if(!a.hidden)a.href=`intent://${cleanCode($('#code').value)}#Intent;scheme=jeannedart;package=fr.dartvador.app;S.browser_fallback_url=${encodeURIComponent(location.origin+location.pathname+'#'+cleanCode($('#code').value))};end`};
+const startLabel=()=>{$('#start').textContent=setup.mode!=='online'?'Jouer':codeIn()?'Rejoindre':'Créer un match';$('#rules').hidden=codeIn();const a=$('#toapp');a.hidden=!(codeIn()&&fromLink&&/Android/.test(navigator.userAgent)&&!window.DVAndroid);if(!a.hidden)a.href=`intent://${cleanCode($('#code').value)}#Intent;scheme=jeannedart;package=fr.dartvador.app;S.browser_fallback_url=${encodeURIComponent(location.origin+location.pathname+'#'+cleanCode($('#code').value))};end`};
 let fromLink=false;$('#code').oninput=()=>startLabel();
-/* Panneau glissant : règles ou joueur */
+/* Panneau glissant : pseudo ou couleur */
 let sh=null,shGo=null;
 const openSheet=(k,go)=>{sh=k;shGo=go||null;renderSheet();$('#sheet').classList.add('on');const i=$('#shB input');if(i&&!i.value&&sh<0)i.focus()};
 const closeSheet=()=>{const g=shGo,r=sh<0;if(sh==='col')setTimeout(()=>C.screen('settings'));sh=shGo=null;$('#sheet').classList.remove('on');renderHome();if(r)C.renamed();g?.()};
 $('#shX').onclick=closeSheet;$('#sheet').onclick=e=>{if(e.target.id==='sheet'){shGo=null;closeSheet()}};
 function renderSheet(){
-  if(sh==='rules'){
-    $('#shT').textContent='Règles';
-    $('#shB').innerHTML=rset().map(k=>`<div class="rl"><span>${RULES[k][0]}</span>${segHTML(k,RULES[k][1],setup.rules[k])}</div>`).join('');return}
   if(sh==='col')return renderWheel();
-  const i=sh,p=i<0?{name:setup.me||'',type:'human'}:setup.players[i];$('#shT').textContent=i<0?'Toi':'Joueur '+(i+1);
-  const names=Object.values(stats.players).map(a=>a.name).filter(n=>key(n)!==key(p.name||'')&&!(i>=0&&setup.players.slice(0,setup.count).some(q=>key(q.name)===key(n)))).slice(0,6);
-  $('#shB').innerHTML=(isAI(p)?'':`<input type="text" id="pname" value="${esc(p.name||'')}" placeholder="Pseudo" maxlength="14" autocomplete="off" enterkeyhint="done" aria-label="Pseudo">`+(names.length?`<div class="chips">${names.map(n=>`<button data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:''))
-    +(i<0||!i&&!isAI(p)?'':`<div class="types">${['human','ai1','ai2','ai3','ai4','ai5'].map((t,k)=>`<button class="row" data-t="${t}" aria-pressed="${p.type===t}">${ic(k?'bot':'user')}<span>${k?LV[k].n:'Ami'}</span>${k?`<em aria-label="moyenne ${LV[k].avg}">${LV[k].avg}</em>`+bars(k):''}${p.type===t?ic('ok'):'<i class="i"></i>'}</button>`).join('')}</div>`)
-    +(i>=0&&setup.count>1?`<button class="txt red" data-rm>Retirer ce joueur</button>`:'');
+  $('#shT').textContent='Ton pseudo';const names=known(-1);
+  $('#shB').innerHTML=`<input type="text" id="pname" value="${esc(setup.me||'')}" placeholder="Pseudo" maxlength="14" autocomplete="off" enterkeyhint="done" aria-label="Pseudo">`+(names.length?`<div class="chips">${names.map(n=>`<button data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:'');
 }
 /* Roue des couleurs : teinte autour, douceur vers le centre, clair ou foncé dessous */
 const recolor=c=>{if(c)setup.col=c;window.paint(setup.col,setup.night);tint();keep()};
@@ -85,22 +83,27 @@ function renderWheel(){
   const at=e=>{const r=w.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*2-1,y=(e.clientY-r.top)/r.height*2-1;hsv[0]=(Math.atan2(x,-y)*180/Math.PI+360)%360;hsv[1]=Math.min(1,Math.hypot(x,y));if(hsv[2]<.25){hsv[2]=.9;$('#lumi').value=90}go()};
   w.onpointerdown=e=>{w.setPointerCapture(e.pointerId);at(e)};w.onpointermove=e=>{if(e.buttons)at(e)};$('#lumi').oninput=e=>{hsv[2]=e.target.value/100;go()};dot();
 }
-const setName=v=>{if(sh<0)setup.me=v;else setup.players[sh].name=v;keep()};
+const setName=v=>{if(sh<0)setup.me=v;keep()};
 $('#shB').oninput=e=>{if(e.target.id==='pname')setName(e.target.value)};
 $('#shB').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='pname')closeSheet()};
-$('#shB').onclick=e=>{
-  const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.v!=null){const k=b.parentNode.dataset.r,v=b.dataset.v;setup.rules[k]=RULES[k][1].find(o=>String(o[0])===v)[0];keep();return renderSheet()}
-  if(b.dataset.t){const q=setup.players[sh];if(isAI(q)!==(b.dataset.t!=='human'))q.name='';q.type=b.dataset.t;keep();return isAI(q)?closeSheet():renderSheet()}
-  if(b.dataset.n){setName(b.dataset.n);return closeSheet()}
-  if('rm'in b.dataset){const[q]=setup.players.splice(sh,1);setup.players.push(q);setup.count--;keep();shGo=null;closeSheet()}
-};
+$('#shB').onclick=e=>{const b=e.target.closest('[data-n]');if(b){setName(b.dataset.n);closeSheet()}};
 const keep=()=>{save(K.setup,setup)};
 $('#games').onclick=e=>{const b=e.target.closest('button');if(!b)return;setup.game=b.dataset.g;keep();renderHome()};
 $('#mode').onclick=e=>{const b=e.target.closest('button');if(b){setup.mode=b.dataset.v;if(setup.mode==='online'&&!(setup.me||'').trim()&&!isAI(setup.players[0]))setup.me=setup.players[0].name;keep();renderHome()}};
-$('#crew').onclick=e=>{const b=e.target.closest('button');if(!b)return;if('add'in b.dataset){setup.players[setup.count++]={name:'',type:'human'};keep();renderHome();return openSheet(setup.count-1)}openSheet(+b.dataset.p)};
-$('#torules').onclick=()=>openSheet('rules');
-$('#usecam').onclick=()=>{setup.cam=!setup.cam;keep();renderHome()};
+$('#nb').onclick=e=>{const b=e.target.closest('button');if(b){setup.count=+b.dataset.v;keep();renderHome()}};
+/* Joueurs : pseudo écrit directement dans la case, pseudos déjà connus proposés dessous */
+const inI=e=>e.id==='me'?-1:+e.id.slice(1),putName=(i,v)=>{if(i<0)setup.me=v;else setup.players[i].name=v;keep()};
+const offer=e=>{$('#crew .chips')?.remove();const L=e?known(inI(e)):[];if(L.length)(e.closest('.pl')||e).insertAdjacentHTML('afterend',`<div class="chips" data-for="${e.id}">${L.map(n=>`<button data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>`)};
+const crew=$('#crew');crew.oninput=e=>putName(inI(e.target),e.target.value);
+crew.addEventListener('focusin',e=>{if(e.target.matches('input')){e.target.select();offer(e.target)}});
+crew.addEventListener('focusout',e=>{if(e.target.matches('input')){offer(null);if(e.target.id==='me')C.renamed()}});
+crew.onkeydown=e=>{if(e.key==='Enter'&&e.target.matches('input'))e.target.blur()};
+crew.onpointerdown=e=>{if(e.target.closest('.chips'))e.preventDefault()};crew.onmousedown=crew.onpointerdown;   /* garde la saisie ouverte pendant le choix */
+crew.onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.n){const i=$('#'+b.parentNode.dataset.for);i.value=b.dataset.n;putName(inI(i),b.dataset.n);return i.blur()}
+  const q=setup.players[+b.closest('.pl').dataset.p],t=b.dataset.t==='bot'?isAI(q)?q.type:'ai2':b.dataset.t;if(isAI(q)!==(t!=='human'))q.name='';q.type=t;keep();renderHome()};
+$('#rules').onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=b.parentNode.dataset.r;setup.rules[k]=RULES[k][1].find(o=>String(o[0])===b.dataset.v)[0];keep();renderHome()};
 let ht=0;const herr=t=>{const e=$('#herr');e.textContent=t;e.classList.toggle('on',!!t);clearTimeout(ht);if(t)ht=setTimeout(()=>e.classList.remove('on'),3200)};
 /* auto : après un test validé, on complète les pseudos manquants au lieu de les demander */
 function localPlayers(auto,again){
@@ -108,7 +111,7 @@ function localPlayers(auto,again){
   for(const[i,p]of ps.entries()){
     if(!p.name&&!isAI(p)&&!auto){openSheet(i,again);return null}
     if(!p.name||auto&&used.has(key(p.name))){let b=p.name?p.name.slice(0,12):isAI(p)?LV[lvl(p)].n:'Joueur '+(i+1),n=b,k=2;while(used.has(key(n)))n=b+(isAI(p)?'bcd'[k++-2]:' '+k++);p.name=n}
-    if(used.has(key(p.name))){herr('Pseudo déjà pris');openSheet(i);return null}used.add(key(p.name));
+    if(used.has(key(p.name))){herr('Pseudo déjà pris');$('#n'+i)?.focus();return null}used.add(key(p.name));
   }
   return ps;
 }
@@ -141,17 +144,20 @@ async function openCam(go,mic,back='home'){
   $('#stage').prepend(cam.video);cam.video.removeAttribute('style');cam.video.play().catch(()=>{});autoCal();
 }
 /* Recherche en continu, sans rien demander ; taps = points touchés à la main */
-let calRun=0,taps=null,turn=0;
+let calRun=0,taps=null,turn=false;   /* turn : sens du 20 choisi à la main */
 const calUI=ok=>{$('#cok').hidden=!ok;$('#cturn').hidden=!ok;$('#chand').hidden=!cam.live;$('#scan').hidden=ok||!!taps;$('#cam').classList.toggle('found',ok);$('#chand').lastElementChild.textContent=taps?'Refaire':'À la main';$('#stage').classList.toggle('pick',!!taps&&!ok)};
 async function autoCal(){
-  const run=++calRun;taps=null;turn=0;cpts=null;let last=null,miss=0;const t0=Date.now();calUI(false);drawCal();cmsg('Recherche de la cible');
+  const run=++calRun;taps=null;turn=false;cpts=null;let last=null,miss=0,blur=0,sure=false;const t0=Date.now();calUI(false);drawCal();cmsg('Recherche de la cible');
   while(run===calRun&&screen==='cam'&&cam.live){
     const r=await cam.detect();if(run!==calRun||screen!=='cam')return;
     const W=cam.video.videoWidth,near=(a,b)=>a&&b&&Math.max(...a.map((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])))<W*.012;
     if(r.ok){
       miss=0;
-      if(r.n>=50||near(r.pts,last)){cpts=turn?rotate(r.pts,turn):r.pts;const c=[0,1].map(i=>cpts.reduce((s,p)=>s+p[i],0)/4),d=2*Math.max(...cpts.map(p=>Math.hypot(p[0]-c[0],p[1]-c[1])));
-        cmsg(d<Math.max(W,cam.video.videoHeight)*.29?'Un peu loin, rapproche-toi':'Cible trouvée');calUI(true);drawCal();cam.warm()}
+      /* le sens du 20 doit être certain ; chiffres illisibles trop longtemps : on propose, le joueur vérifie */
+      if(r.sure)sure=true;else blur||=Date.now();
+      if((r.n>=50||near(r.pts,last))&&(turn||r.sure||sure&&cpts||Date.now()-blur>4000)){cpts=turn||!r.sure&&sure&&cpts?sameUp(r.pts,cpts):r.pts;const c=[0,1].map(i=>cpts.reduce((s,p)=>s+p[i],0)/4),d=2*Math.max(...cpts.map(p=>Math.hypot(p[0]-c[0],p[1]-c[1])));
+        cmsg(d<Math.max(W,cam.video.videoHeight)*.29?'Un peu loin, rapproche-toi':sure||turn?'Cible trouvée':'Le 20 est-il au bon endroit ?');calUI(true);drawCal();cam.warm()}
+      else if(!cpts&&blur&&Date.now()-t0>1500)cmsg('Lecture des chiffres');
       last=r.pts;
     }else{last=null;if(++miss>2&&cpts){cpts=null;calUI(false);drawCal()}
       if(!cpts)cmsg(r.light<38?'Trop sombre':Date.now()-t0<6000?'Recherche de la cible':'Montre toute la cible')}
@@ -183,8 +189,8 @@ cov.onpointerup=async()=>{
   if(!r.pts){taps=[];cmsg('Recommence · bord extérieur du 20');drawCal();return}
   cpts=r.pts;cmsg(r.score>.7?'Cible trouvée':'Les lignes suivent les fils ?');calUI(true);drawCal();
 };
-$('#cturn').onclick=()=>{if(!cpts)return;turn=(turn+36)%360;cpts=rotate(cpts,36);drawCal()};
-$('#cok').onclick=()=>{calRun++;cam.track(cpts);needClear=false;const g=camGo;camGo=null;g?.()};
+$('#cturn').onclick=()=>{if(!cpts)return;turn=true;cpts=rotate(cpts,36);drawCal()};
+$('#cok').onclick=()=>{calRun++;cam.track(cpts,turn||!!taps);needClear=false;const g=camGo;camGo=null;g?.()};
 $('#cskip').onclick=()=>{calRun++;cam.stop();const g=camGo;camGo=null;g?.()};
 $('#cback').onclick=()=>{calRun++;camGo=null;if(camBack==='game'){show('game');render()}else if(camBack==='test'&&T.on&&cam.crop){openTest()}else{cam.stop();closeNet();show('home');renderHome()}};
 
@@ -527,7 +533,7 @@ function renderKeys(ok,pv){
   const x=!ok||pv.turn.done&&sel<0?' disabled':'',b=keyBtn(x);$('#kp').innerHTML=g==='clock'||g==='double'?clockHTML(pv.players[pv.cur],x,b):`<fieldset${x}>${keysHTML(km,b)}</fieldset>`;
 }
 $('#kp').onclick=e=>{const b=e.target.closest('[data-n],[data-k]');if(!b||b.hasAttribute('disabled')||!canInput())return;if(b.dataset.k){km=km===+b.dataset.k?1:+b.dataset.k;return render()}const n=+b.dataset.n,m=+b.dataset.m;km=1;navigator.vibrate?.(12);put({n,m,v:n*m,pad:1})};
-$('#how').onclick=e=>{const b=e.target.closest('[data-v]');if(b){setup.pad=b.dataset.v==='1';keep();renderHome()}};
+$('#how').onclick=e=>{const b=e.target.closest('[data-v]');if(b){setup.cam=b.dataset.v==='cam';if(!setup.cam)setup.pad=b.dataset.v==='1';keep();renderHome()}};
 $('#inp').onclick=()=>{setup.pad=!setup.pad;km=1;keep();render();requestAnimationFrame(fit)};
 function editDart(i){
   i=Math.min(i,pend.length);const d=pend[i];

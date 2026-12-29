@@ -60,7 +60,8 @@ export async function locate(before,after,run,full,vote=QUICK,grid=null){
 }
 /* Une image à la fois (feed est asynchrone) ; on.dart / on.fix / on.cleared / on.state */
 export class Live{
-  constructor(H,W,h,on,full,run,cal){Object.assign(this,{W,h,on,full,run,cal});this.fast=new Fast(CORNERS.map(c=>project(H,...c)),W,h,{},full);this.H=H;this.id=0;this.reset()}
+  /* hand : sens du 20 choisi à la main par le joueur, on n'y touche pas */
+  constructor(H,W,h,on,full,run,cal,hand=false){Object.assign(this,{W,h,on,full,run,cal,hand});this.fast=new Fast(CORNERS.map(c=>project(H,...c)),W,h,{},full);this.H=H;this.id=0;this.reset()}
   get darts(){return this.list}
   reset(){this.ref=null;this.empty=null;this.marks=new Map();this.olds=new Map();this.pool=[];this.list=[];this.hist=[];this.warm=0;this.seen=0;this.n=0;this.fix=null;this.busy=-1e9;this.big=0;this.last=-1e9;this.wait=0;this.ep=this.drop=null;this.still=0;this.done=0;this.lost=this.vague=false;this.move=-1e9;this.set('init')}
   /* Volée validée : dès que la main est passée, la cible est considérée comme vidée, même si une flèche était cachée */
@@ -173,11 +174,18 @@ export class Live{
     }
     this.list=this.list.filter(q=>q!==d);this.fix=null;this.snap(im,c,t);this.prev=null;this.ep=null;this.last=t;if(!this.list.length)this.empty=this.ref;this.on.fell?.({id:d.id});return true;
   }
-  /* Refait le calage complet sur l'image actuelle. Renvoie l'écart corrigé en mm (0 : rien à changer). Le sens du 20 choisi par le joueur est gardé */
+  /* Refait le calage complet sur l'image actuelle. Renvoie l'écart corrigé en mm (0 : rien à changer).
+     Les chiffres sont relus à chaque fois : si le 20 n'est pas où on le croit (téléphone tourné, départ de travers), le sens est corrigé seul */
   async verify(im,far=0){
-    let r=null;try{r=await this.cal?.(im)}catch{}if(!r||!(r.n>=(far?45:30)&&r.err<4.5&&r.conf>.5))return 0;
+    let r=null;try{r=await this.cal?.(im,this.H)}catch{}if(!r||!(r.n>=(far?45:30)&&r.err<4.5))return 0;
     const at=H=>CORNERS.map(c=>project(H,...c)),old=at(this.H),mm=340/Math.max(Math.hypot(old[0][0]-old[2][0],old[0][1]-old[2][1]),Math.hypot(old[1][0]-old[3][0],old[1][1]-old[3][1]));let best=null;
     for(let k=0;k<20;k++){const a=k*Math.PI/10,s=Math.sin(a),o=Math.cos(a),h=r.H,H=[h[0]*o+h[1]*s,h[1]*o-h[0]*s,h[2],h[3]*o+h[4]*s,h[4]*o-h[3]*s,h[5],h[6]*o+h[7]*s,h[7]*o-h[6]*s,h[8]],d=Math.max(...at(H).map((p,i)=>Math.hypot(p[0]-old[i][0],p[1]-old[i][1])))*mm;if(!best||d<best.d)best={d,H}}
+    /* 20 lu ailleurs. Téléphone déplacé ou lecture unanime : on suit les chiffres ; sinon il faut deux lectures de suite. Flèches déjà lues sans déplacement : on attend la cible vide */
+    const top=H=>{const a=project(H,0,0),b=project(H,0,-100);return Math.atan2(b[1]-a[1],b[0]-a[0])},da=top(r.H)-top(best.H),turned=r.sure&&(!this.hand||far&&r.strong)&&Math.abs(Math.atan2(Math.sin(da),Math.cos(da)))>.15;
+    if(far&&!r.sure&&!r.same&&!this.hand)return 0;   /* déplacée et chiffres illisibles : on ne devine pas le sens */
+    if(!turned)this.odd20=null;
+    else if(far||!this.list.length){const again=this.odd20!=null&&Math.abs(Math.atan2(Math.sin(this.odd20-top(r.H)),Math.cos(this.odd20-top(r.H))))<.15;this.odd20=top(r.H);
+      if(far||r.strong||again){this.odd20=null;this.aim(r.H);this.grid=null;try{this.grid=measure(im,this.H)}catch{}this.base={im,H:this.H};this.on.top?.(at(this.H));return 999}}
     if(best.d<Math.max(2,far))return 0;this.aim(best.H);this.grid=null;try{this.grid=measure(im,this.H)}catch{}return best.d;
   }
   /* Téléphone déplacé : se recale seul, les flèches déjà lues restent comptées */

@@ -18,12 +18,14 @@
 
 <section id="home" class="screen on">
   <header class="top"><h1>JeanneDart</h1><svg id="logo" viewBox="-44 -47 88 92" aria-hidden="true"><path d="M0,-46L8.5,-36L8.5,-19L3.2,-11L3.2,4.2L-3.2,4.2L-3.2,-11L-8.5,-19L-8.5,-36ZM3.2,17.4L3.2,26L0,43L-3.2,26L-3.2,17.4ZM-0.95,-38L-0.95,-17L0.95,-17L0.95,-38ZM-39.5,-33.52L-27.38,-28.47L-19.67,-13.32L-20.76,-3.79L-16.69,4.2L-23.87,4.2L-26.46,-0.88L-34.81,-5.6L-42.53,-20.75ZM-9.96,17.4L-5.77,25.62L-2.27,39.54L-11.48,28.52L-17.14,17.4ZM-36.71,-25.96L-27.18,-7.25L-25.48,-8.11L-35.02,-26.82ZM39.5,-33.52L42.53,-20.75L34.81,-5.6L26.46,-0.88L23.87,4.2L16.69,4.2L20.76,-3.79L19.67,-13.32L27.38,-28.47ZM17.14,17.4L11.48,28.52L2.27,39.54L5.77,25.62L9.96,17.4ZM35.02,-26.82L25.48,-8.11L27.18,-7.25L36.71,-25.96ZM-22,8L22,8L22,13.6L-22,13.6Z" fill="currentColor" fill-rule="evenodd"/></svg></header>
-  <div class="grp" id="gp"><h2 class="hd">Joueurs</h2>
-  <div class="list" id="who1"><div id="crew"></div><div class="row" id="onlinebox" hidden><input type="text" id="code" maxlength="6" autocomplete="off" autocapitalize="characters" placeholder="Code reçu" aria-label="Code reçu d’un ami"></div><a class="row" id="toapp" hidden><span>Ouvrir dans l’appli</span><em></em><svg class="i go"><use href="#i-go"/></svg></a></div></div>
-  <div class="grp" id="gm"><div class="seg ttl" id="mode" role="group" aria-label="Où jouer"><button data-v="local">Local</button><button data-v="online">En ligne</button></div></div>
-  <div class="grp" id="gg"><div class="seg ttl" id="games" role="group" aria-label="Jeu"></div>
-  <div class="list"><button class="row" id="torules"><span>Règles</span><em id="rsum"></em><svg class="i go"><use href="#i-go"/></svg></button><div class="row"><span>Caméra</span><button id="totest" hidden>Tester</button><button id="usecam" class="sw" role="switch" aria-label="Compter les points avec la caméra"><i></i></button></div><div class="row"><span>Score</span><div class="seg" id="how" role="group" aria-label="Noter le score"><button data-v="0">Cible</button><button data-v="1">Points</button></div></div><div id="resume" class="row" hidden></div></div></div>
-  <div class="dock"><button id="start" class="big"></button></div>
+  <div class="hc"><h2 class="lb">Jeu</h2><div class="blk xl" id="games" role="group" aria-label="Jeu"></div>
+  <div class="blk" id="mode" role="group" aria-label="Où jouer"><button data-v="local">Local</button><button data-v="online">En ligne</button></div>
+  <h2 class="lb">Joueurs</h2><div class="blk" id="nb" role="group" aria-label="Nombre de joueurs"></div>
+  <div id="crew"></div>
+  <div id="onlinebox" hidden><input type="text" id="code" class="fld" maxlength="6" autocomplete="off" autocapitalize="characters" placeholder="Code reçu" aria-label="Code reçu d’un ami"><a class="fld" id="toapp" hidden>Ouvrir dans l’appli<svg class="i"><use href="#i-go"/></svg></a></div></div>
+  <div class="hc"><div id="rules"></div>
+  <h2 class="lb">Score</h2><div class="blk" id="how" role="group" aria-label="Noter le score"><button data-v="cam">Caméra</button><button data-v="0">Cible</button><button data-v="1">Points</button></div><button id="totest" hidden></button></div>
+  <div class="dock"><div id="resume" hidden></div><button id="start" class="big"></button></div>
   <p id="herr" class="toast" role="alert"></p>
 </section>
 

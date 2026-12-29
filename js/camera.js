@@ -1,14 +1,14 @@
 /* Caméra : flux vidéo, recadrage pleine résolution autour de la cible, envoi au détecteur */
 import{CORNERS,project,homography}from'./vision.js';
 /* Même cible retrouvée ailleurs dans l'image : garde le sens du 20 */
-function sameUp(pts,old){
+export function sameUp(pts,old){
   const ang=H=>{const a=project(H,0,0),b=project(H,0,-100);return Math.atan2(b[1]-a[1],b[0]-a[0])},h=homography(pts),z=ang(homography(old));let best=null;
   for(let k=0;k<20;k++){const a=k*Math.PI/10,s=Math.sin(a),o=Math.cos(a),H=[h[0]*o+h[1]*s,h[1]*o-h[0]*s,h[2],h[3]*o+h[4]*s,h[4]*o-h[3]*s,h[5],h[6]*o+h[7]*s,h[7]*o-h[6]*s,h[8]],d=Math.abs(Math.atan2(Math.sin(ang(H)-z),Math.cos(ang(H)-z)));if(!best||d<best.d)best={d,H}}
   return CORNERS.map(c=>project(best.H,...c));
 }
 export class Camera{
   constructor(on){this.on=on;this.stream=null;this.video=document.createElement('video');Object.assign(this.video,{muted:true,playsInline:true,autoplay:true});this.video.setAttribute('playsinline','');
-    this.cv=document.createElement('canvas');this.cx=this.cv.getContext('2d',{willReadFrequently:true});this.pts=null;this.crop=null;this.n=0}
+    this.cv=document.createElement('canvas');this.cx=this.cv.getContext('2d',{willReadFrequently:true});this.pts=null;this.crop=null;this.n=0;this.blur=0;this.hand=false}
   get live(){return!!this.stream?.getVideoTracks().some(t=>t.readyState==='live')}
   async start(mic){
     if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(new Error('no camera'),{name:'NotFoundError'});
@@ -26,6 +26,7 @@ export class Camera{
     else if(m.k==='photo'){this.ph?.(m.r);this.ph=null}
     else if(m.k==='shot'){this.sh?.(m);this.sh=null}
     else if(m.k==='fix')this.on.fix?.(m.d)
+    else if(m.k==='top'){const c=this.crop;if(c){const k=c.W/c.w;this.pts=m.p.map(p=>[p[0]/k+c.x,p[1]/k+c.y]);this.hand=false}}
     else if(m.k==='detect'){this.det?.(m);this.det=null}
     else if(m.k==='miss')this.on.miss?.(m.d);
     else if(m.k==='fell'){this.n--;this.on.fell?.(m.d)}
@@ -38,23 +39,24 @@ export class Camera{
   async relock(){
     if(this.st!=='moved'||!this.live||!this.on.watch?.())return;const old=this.pts,turn=this.crop?0:1;
     if(!this.det&&!document.hidden){const r=await this.detect();if(this.st!=='moved'||!this.live||!this.on.watch?.())return;
-      if(r.ok&&r.n>=45){this.track(old&&!turn?sameUp(r.pts,old):r.pts);return this.on.relock?.()}}
+      /* les chiffres décident ; illisibles, on insiste, puis on garde l'ancien sens */
+      if(r.ok&&r.n>=45){const read=r.sure&&(!this.hand||r.strong);if(read||this.hand&&!turn||++this.blur>3){this.blur=0;this.track(read||!old||turn?r.pts:sameUp(r.pts,old),this.hand&&!read);return this.on.relock?.()}}else this.blur=0}
     this.rl=setTimeout(()=>this.relock(),1500);
   }
   grab(x,y,w,h,W,H){this.cv.width=W;this.cv.height=H;this.cx.drawImage(this.video,x,y,w,h,0,0,W,H);return this.cx.getImageData(0,0,W,H).data.buffer}
   /* Cherche la cible ; renvoie {pts (pixels vidéo), score} */
   detect(taps){
     const v=this.video,k=Math.min(1,1920/Math.max(v.videoWidth,v.videoHeight)),W=Math.round(v.videoWidth*k),H=Math.round(v.videoHeight*k),buf=this.grab(0,0,v.videoWidth,v.videoHeight,W,H);
-    return new Promise(r=>{this.det=m=>r({score:m.score,ok:m.ok,light:m.light,n:m.n,pts:m.pts?.map(p=>[p[0]/k,p[1]/k])});this.wk.postMessage({k:'detect',buf,W,H,taps:taps?.map(p=>[p[0]*k,p[1]*k])},[buf])});
+    return new Promise(r=>{this.det=m=>r({score:m.score,ok:m.ok,sure:m.sure,strong:m.strong,light:m.light,n:m.n,pts:m.pts?.map(p=>[p[0]/k,p[1]/k])});this.wk.postMessage({k:'detect',buf,W,H,taps:taps?.map(p=>[p[0]*k,p[1]*k])},[buf])});
   }
   warm(){if(!this.hot){this.hot=true;this.wk?.postMessage({k:'warm'})}}
   /* Valide le calage et lance le suivi */
-  track(pts){
-    this.pts=pts;const v=this.video,c=[0,1].map(i=>pts.reduce((s,p)=>s+p[i],0)/4),r=[0,1].map(i=>Math.max(...pts.map(p=>Math.abs(p[i]-c[i])))*1.95);
+  track(pts,hand=this.hand){
+    this.pts=pts;this.hand=!!hand;const v=this.video,c=[0,1].map(i=>pts.reduce((s,p)=>s+p[i],0)/4),r=[0,1].map(i=>Math.max(...pts.map(p=>Math.abs(p[i]-c[i])))*1.95);
     const x=Math.max(0,Math.floor(c[0]-r[0])),y=Math.max(0,Math.floor(c[1]-r[1])),w=Math.min(v.videoWidth,Math.ceil(c[0]+r[0]))-x,h=Math.min(v.videoHeight,Math.ceil(c[1]+r[1]))-y,k=Math.min(1,1500/Math.max(w,h));
     this.crop={x,y,w,h,W:Math.round(w*k),H:Math.round(h*k),vw:v.videoWidth,vh:v.videoHeight};
     this.view={cx:c[0]/v.videoWidth,cy:c[1]/v.videoHeight,w:Math.max(r[0],r[1])*1.5/v.videoWidth};
-    this.wk.postMessage({k:'init',pts:pts.map(p=>[(p[0]-x)*k,(p[1]-y)*k]),W:this.crop.W,H:this.crop.H,full:{W:v.videoWidth*k,H:v.videoHeight*k,x:x*k,y:y*k}});
+    this.wk.postMessage({k:'init',hand:this.hand,pts:pts.map(p=>[(p[0]-x)*k,(p[1]-y)*k]),W:this.crop.W,H:this.crop.H,full:{W:v.videoWidth*k,H:v.videoHeight*k,x:x*k,y:y*k}});
     this.wait=false;this.n=0;clearInterval(this.tm);this.tm=setInterval(()=>this.tick(),45);
   }
   tick(){

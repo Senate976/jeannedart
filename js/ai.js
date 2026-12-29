@@ -75,19 +75,29 @@ export function warpSquare(im,H,S=512,half=1.6*RAD.do){
 export const turnH=(H,deg)=>{const a=deg*Math.PI/180,c=Math.cos(a),s=Math.sin(a);return mul(H,[c,-s,0,s,c,0,0,0,1])};
 /* Cadre utile autour de la cible, en pixels */
 export function boardBox(H,W,h,half=235){const P=[];for(let a=0;a<360;a+=15)P.push(project(H,...pol(half,a)));const x0=Math.max(0,Math.min(...P.map(p=>p[0]))),y0=Math.max(0,Math.min(...P.map(p=>p[1]))),x1=Math.min(W,Math.max(...P.map(p=>p[0]))),y1=Math.min(h,Math.max(...P.map(p=>p[1])));return{x:Math.floor(x0),y:Math.floor(y0),w:Math.floor(x1-x0),h:Math.floor(y1-y0)}}
-/* Calage complet : {H, n croisements, err mm, conf orientation} ou null */
-export async function calibrate(im,run){
+const soft=o=>{const m=Math.max(...o),p=Math.abs(o.reduce((a,b)=>a+b,0)-1)>.05?Array.from(o,v=>Math.exp(v-m)):Array.from(o),s=p.reduce((a,b)=>a+b,0);return p.map(v=>v/s)};
+/* Où est le 20 ? Les chiffres sont lus sur la cible présentée dans quatre sens : une seule lecture peut se tromper d'un quart de tour
+   en étant sûre d'elle (image floue, cible petite). Le sens n'est tenu pour certain que si au moins trois lectures concordent nettement.
+   Rien n'est supposé sur la position du téléphone, droit ou couché. hint : sens actuel ; s'il est confirmé d'emblée, on s'arrête là. */
+export async function findTop(im,H,run,hint=false){
+  const S=Array(20).fill(0),V=Array(20).fill(0),read=async j=>{const P=soft(await run('orientation',warpSquare(im,turnH(H,j*18)),SIZES.orientation));let b=0;P.forEach((p,k)=>{S[(k+j)%20]+=Math.log(p+.002);if(p>P[b])b=k});V[(b+j)%20]++;return P};
+  const P0=await read(0);if(hint&&P0[0]>.6)return{k:0,sure:false,same:true,conf:P0[0],votes:1};
+  for(const j of[10,5,15])await read(j);
+  const k=S.reduce((b,v,i)=>v>S[b]?i:b,0),m=S[k]-Math.max(...S.filter((_,i)=>i!==k)),sure=V[k]>=3&&m>4;
+  /* illisible : au mieux une proposition, le 20 plutôt en haut de l'image */
+  let g=k;if(!sure){const c=project(H,0,0),up=q=>{const p=project(turnH(H,q*18),0,-103);return Math.abs(Math.atan2(p[0]-c[0],c[1]-p[1]))<.16?3:0};g=S.reduce((b,v,i)=>v+up(i)>S[b]+up(b)?i:b,0)}
+  const z=S.reduce((a,v)=>a+Math.exp(v-S[g]),0);return{k:g,sure,strong:V[k]===4&&m>8,conf:1/z,votes:V[k]};
+}
+/* Calage complet : {H, n croisements, err mm, sure : sens du 20 certain} ou null. from : calage actuel, dont on vérifie d'abord le sens */
+export async function calibrate(im,run,from=null){
   const S=SIZES.crossings,pass=async box=>{const L=letterbox(im,S,box),o=await run('crossings',L.t,S);return fromCrossings(decode(o,5,.25,6).map(p=>{const[x,y]=L.back(p.x,p.y);return{...p,x,y}}))};
   let r=await pass();
   if(r){const b=boardBox(r.H,im.width,im.height,200);if(Math.max(b.w,b.h)<Math.max(im.width,im.height)*.8){const q=await pass(b);if(q&&q.n>=r.n*.8)r=q}}
-  if(!r)return null;
-  /* Orientation : deux lectures des chiffres (la 2e sur la vue redressée), et le 20 attendu en haut de l'image */
-  const read=async H=>{const o=await run('orientation',warpSquare(im,H),SIZES.orientation),m=Math.max(...o),p=Math.abs(o.reduce((a,b)=>a+b,0)-1)>.05?Array.from(o,v=>Math.exp(v-m)):Array.from(o),s=p.reduce((a,b)=>a+b,0);return p.map(v=>v/s)};
-  const c=project(r.H,0,0),up=k=>{const q=project(turnH(r.H,k*18),0,-103),a=Math.atan2(q[0]-c[0],c[1]-q[1])*180/Math.PI;return Math.exp(-a*a/2/8**2)+.002};
-  const best=p=>p.reduce((b,v,i)=>v>p[b]?i:b,0),P=await read(r.H),W=P.map((v,k)=>(v+.01)*up(k)),k0=best(W),Q=await read(turnH(r.H,k0*18));
-  const Z=W.map((v,k)=>v*(Q[(k-k0+20)%20]+.01)),k=best(Z),s=Z.reduce((a,b)=>a+b,0);
-  return{...r,H:turnH(r.H,k*18),conf:Z[k]/s,k};
+  if(!r)return null;if(from)r.H=nearestTurn(r.H,from);
+  const t=await findTop(im,r.H,run,!!from);return{...r,...t,H:turnH(r.H,t.k*18)};
 }
+/* Parmi les 20 sens possibles, celui qui ressemble le plus au calage « from » */
+export function nearestTurn(H,from){const at=M=>{const a=project(M,0,0),b=project(M,0,-100);return Math.atan2(b[1]-a[1],b[0]-a[0])},z=at(from);let best=null;for(let k=0;k<20;k++){const h=turnH(H,k*18),d=at(h)-z,e=Math.abs(Math.atan2(Math.sin(d),Math.cos(d)));if(!best||e<best.e)best={e,h}}return best.h}
 /* Pointes : [{x,y (mm), u,v (px), s}] */
 export async function tips(im,H,run,{min=.25,box,S=SIZES.darts}={}){
   box=box||boardBox(H,im.width,im.height);const L=letterbox(im,S,box),A=inv3(H),o=await run('darts',L.t,S);
