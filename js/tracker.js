@@ -38,7 +38,7 @@ function read({logits:l,off:o},n,half,cx,cy,prior,hitAt){
     if(t&&q/S<.005)break;(more.length||cand.length>2||t&&q/S<.04?more:cand).push({p,w:q/S})}
   return{x,y,none:v[m]/S,bag,top,cand,more,peak:v[k]/S};
 }
-const AL=.64,SURE=.7,BIG=1600,DOUBT=.15;
+const AL=.64,SURE=.6,BIG=1600,DOUBT=.15;
 /* before {im,H} et image après -> {x,y,conf,none,H,move} */
 export async function locate(before,after,run,full,vote=QUICK,grid=null){
   const fix=grid?.fix||((x,y)=>[x,y]),hitAt=(x,y)=>hit0(...fix(x,y));   /* score lu sur les vrais fils */

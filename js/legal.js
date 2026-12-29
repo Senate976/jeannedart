@@ -17,7 +17,7 @@ cgv:['Conditions générales',()=>[
 ['11. Litiges',`Droit français. En cas de désaccord, écrire d’abord à ${e('email')}. À défaut de solution, le consommateur peut saisir gratuitement : ${e('mediateur')}.`]]],
 priv:['Confidentialité',()=>[
 ['Responsable',`${e('nom')}, ${e('adresse')}. Contact : ${e('email')}.`],
-['Ce qui reste sur le téléphone','Les statistiques, les règles choisies et les images de la caméra servant à compter les points. L’analyse se fait sur l’appareil.'],
+['Ce qui reste sur le téléphone','Les statistiques, les règles choisies et les images de la caméra servant à compter les points. L’analyse se fait sur l’appareil. Quand une volée peut finir le match, une courte vidéo sans le son est gardée pour revoir la flèche gagnante. Elle s’efface à la partie suivante ou en quittant, et n’est envoyée à personne sauf si tu la partages.'],
 ['Ce qui est enregistré en ligne','Le pseudo, la photo de profil si tu en choisis une, tes amis, tes invitations, tes tournois et leurs résultats, tes choix de notifications et la date de dernière activité. Base : l’exécution du service demandé.'],
 ['Pendant un match à distance','L’image, la voix et la photo de chaque volée vont directement d’un joueur à l’autre, chiffrées, sans être enregistrées par nous. Les autres joueurs et le serveur de mise en relation peuvent voir ton adresse IP.'],
 ['Qui voit quoi','Tes amis et les joueurs de tes tournois voient ton pseudo et ta photo. Rien n’est vendu, il n’y a ni publicité ni traceur.'],
