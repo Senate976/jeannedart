@@ -8,7 +8,9 @@
   window.paint=(col,night)=>{
     col=/^#[0-9a-f]{6}$/i.test(col||'')?col.toUpperCase():YELLOW;const y0=col===YELLOW;
     const bg=night?'#14120D':col,card=night?'#262219':PAPER,ck=night?PAPER:INK,ink=on(bg),acc=night&&con(col,card)<2?PAPER:col,hi=con(col,INK)>=3?col:PAPER,ct=con(col,INK)>=4?col:PAPER;
-    const V={y:bg,ink,k:rgb(ink).join(),dim:!night&&y0?'#6a5c22':dim(ink,bg),paper:card,btn:night?acc:ink,btnt:night?on(acc):bg,red:con('#a92a20',bg)>=4?'#a92a20':con('#ff8a7c',bg)>=4?'#ff8a7c':ink,
+    /* blocs de choix : plus clairs que le fond ; plus foncés sur une couleur soutenue */
+    const blk=ink===INK?mix(bg,PAPER,.5):lum(bg)<.03?mix(bg,PAPER,.11):mix(bg,INK,.24);
+    const V={blk,blki:ink,blkd:!night&&y0?'#6a5c22':dim(ink,blk),y:bg,ink,k:rgb(ink).join(),dim:!night&&y0?'#6a5c22':dim(ink,bg),paper:card,btn:night?acc:ink,btnt:night?on(acc):bg,red:con('#a92a20',bg)>=4?'#a92a20':con('#ff8a7c',bg)>=4?'#ff8a7c':ink,
       cink:ck,ck:rgb(ck).join(),cdim:!night&&y0?'#6a5c22':dim(ck,card),cbtn:night?acc:INK,cbtnt:night?on(acc):ct,cred:night?'#ff8a7c':'#a92a20',green:night?'#5cc08a':'#23663f',hi,hit:on(hi)};
     const r=document.documentElement;for(const[k,v]of Object.entries(V))r.style.setProperty('--'+k,v);r.style.colorScheme=night?'dark':'light';
     return window.tone={bg,light:ink===PAPER,col};
