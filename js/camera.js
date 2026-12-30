@@ -22,7 +22,7 @@ export class Camera{
     if(!this.wk){this.wk=new Worker(new URL('./vision-worker.js',import.meta.url),{type:'module'});this.wk.onmessage=e=>this.msg(e.data);this.wk.onerror=e=>{e.preventDefault?.();this.wait=false;this.det?.({score:0});this.det=null;this.on.error?.({e:e.message||'analyse impossible',d:'worker'})}}
   }
   msg(m){
-    if(m.k==='ack'){this.wait=false;this.n=m.n;this.q=m.q||0;const t=performance.now();this.fps=(this.fps||10)*.9+100/Math.max(20,t-(this.ta||0));this.ta=t;this.on.frame?.(m)}
+    if(m.k==='ack'){this.wait=false;this.n=m.n;this.q=m.q||0;this.light=m.l??255;const t=performance.now();this.fps=(this.fps||10)*.9+100/Math.max(20,t-(this.ta||0));this.ta=t;this.on.frame?.(m)}
     else if(m.k==='err'){if(m.d==='frame')this.bm=false;this.det?.({score:0});this.det=null;this.on.error?.(m)}
     else if(m.k==='photo'){this.ph?.(m.r);this.ph=null}
     else if(m.k==='shot'){this.sh?.(m);this.sh=null}

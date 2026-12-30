@@ -192,7 +192,7 @@ export class Tracker{
     return o;
   }
   set(s){if(this.state!==s){this.state=s;this.on.state?.(s)}}
-  coarse(d){const m=this.cmap,o=new Float32Array(N1*N1*3);for(let i=0,k=0;i<o.length;i+=3,k+=4){let a=0,b=0,c=0;for(let q=0;q<4;q++){const p=m[k+q];if(p>=0){a+=d[p];b+=d[p+1];c+=d[p+2]}}o[i]=a/4;o[i+1]=b/4;o[i+2]=c/4}return o}
+  coarse(d){const m=this.cmap,o=new Float32Array(N1*N1*3);for(let i=0,k=0;i<o.length;i+=3,k+=4){let a=0,b=0,c=0,w=0;for(let q=0;q<4;q++){const p=m[k+q];if(p>=0){a+=d[p];b+=d[p+1];c+=d[p+2]}else w=1}/* hors de l'image : -1, jamais comparé */if(w)o[i]=o[i+1]=o[i+2]=-1;else{o[i]=a/4;o[i+1]=b/4;o[i+2]=c/4}}return o}
   /* Référence grossière : valeurs mini et maxi du voisinage, pour absorber les petits mouvements aux bords */
   mkRef(c){const N=N1,lo=new Float32Array(c.length),hi=new Float32Array(c.length);
     for(let y=0;y<N;y++)for(let x=0;x<N;x++)for(let k=0;k<3;k++){let a=1e9,b=-1e9;for(let j=Math.max(0,y-1);j<=Math.min(N-1,y+1);j++)for(let i=Math.max(0,x-1);i<=Math.min(N-1,x+1);i++){const v=c[(j*N+i)*3+k];if(v<a)a=v;if(v>b)b=v}const p=(y*N+x)*3+k;lo[p]=a;hi[p]=b}
@@ -209,7 +209,7 @@ export class Tracker{
   /* Zones changées par rapport à une référence */
   changed(c,R,th=this.th){
     const N=N1,g=this.gain(c,R.c),m=new Uint8Array(N*N),o=new Uint8Array(N*N);let n=0;
-    for(let i=0,p=0;i<N*N;i++,p+=3){let e=0;for(let k=0;k<3;k++){const v=c[p+k],h=R.hi[p+k]*g[p+k],l=R.lo[p+k]*g[p+k];e+=v>h?v-h:v<l?l-v:0}if(e>th)m[i]=1}
+    for(let i=0,p=0;i<N*N;i++,p+=3){if(c[p]<0||R.lo[p]<0)continue;let e=0;for(let k=0;k<3;k++){const v=c[p+k],h=R.hi[p+k]*g[p+k],l=R.lo[p+k]*g[p+k];e+=v>h?v-h:v<l?l-v:0}if(e>th)m[i]=1}
     for(let y=1;y<N-1;y++)for(let x=1;x<N-1;x++){const i=y*N+x;if(m[i]&&m[i-1]+m[i+1]+m[i-N]+m[i+N]+m[i-N-1]+m[i-N+1]+m[i+N-1]+m[i+N+1]>1){o[i]=1;n++}}
     return{m:o,n,g};
   }

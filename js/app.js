@@ -136,7 +136,7 @@ $('#resume').onclick=e=>{const c=load(K.cur);if(!c)return;if(e.target.closest('[
   const go=()=>{if(c.net){cupM=c.net.cup||null;M=c;startNet(c.net.code,c.net.host)}begin(c)};setup.cam&&c.cfg.players.some(p=>!isAI(p))?openCam(go,!!c.net):go()};
 
 /* ---------- Caméra et calage ---------- */
-const cam=new Camera({dart:onDart,fix:onFix,frame:onFrame,error:m=>{T.err=m.d+' : '+m.e;renderTest()},cleared:onCleared,miss:onMiss,fell:onFell,state:onState,watch:()=>screen==='game'&&!!st&&!st.over,relock:()=>{needClear=false;late=[];off=false;if(screen==='game'&&st){sendView();fit();render()}},lost:()=>{camState='lost';if(screen==='game'&&mine())say('Caméra coupée');if(screen==='game'&&st){buildPanes();render()}renderTest()}});
+const cam=new Camera({dart:onDart,fix:onFix,frame:m=>{dusk();onFrame(m)},error:m=>{T.err=m.d+' : '+m.e;renderTest()},cleared:onCleared,miss:onMiss,fell:onFell,state:onState,watch:()=>screen==='game'&&!!st&&!st.over,relock:()=>{needClear=false;late=[];off=false;if(screen==='game'&&st){sendView();fit();render()}},lost:()=>{camState='lost';if(screen==='game'&&mine())say('Caméra coupée');if(screen==='game'&&st){buildPanes();render()}renderTest()}});
 let camState='',camGo=null,cpts=null,camBack='home',needClear=false;
 const cmsg=t=>$('#cmsg').textContent=t;
 async function openCam(go,mic,back='home'){
@@ -337,7 +337,7 @@ function onFrame(m){
 }
 function renderTest(){
   if(screen!=='test')return;const n=T.all.length,ok=T.all.filter(d=>d.ok).length,bad=!cam.live||camState==='moved';
-  $('#tmsg').textContent=!cam.live?'Caméra coupée':camState==='moved'?'Cible perdue, recale':camState==='busy'?'Cible masquée':camState==='init'?'Un instant':T.vol.length>=3?'Retire les flèches':'Lance';
+  $('#tmsg').textContent=!cam.live?'Caméra coupée':camState==='moved'?(cam.light<28?'Trop sombre':'Cible perdue, recale'):camState==='busy'?hidden():camState==='init'?'Un instant':T.vol.length>=3?'Retire les flèches':'Lance';
   $('#tmsg').classList.toggle('warn',bad);
   const R=$('#tscore');R.textContent=n?ok+'/'+n:'';R.setAttribute('aria-label',n?`${ok} justes sur ${n}`:'Aucune flèche');
   $('#tdarts').innerHTML=n?T.all.map((d,i)=>`<button data-i="${i}" class="${d.ok?'':'ko'}${T.vol.includes(d)?' new':''}" aria-pressed="${!d.ok}" ${d.miss?'disabled aria-label="Flèche non vue"':''}>${d.miss?'–':d.l+(d.q?'?':'')}${d.fix?`<small>${d.fix}</small>`:''}</button>`).join(''):[1,2,3].map(k=>`<i>${k}</i>`).join('');
@@ -371,6 +371,11 @@ let M=null,st=null,pend=[],sel=-1,pad=null,forms={},tm=null,anim=false,before=nu
 const me=()=>M?.net?M.cfg.players.findIndex(p=>p.seat===M.net.seat):-1;
 const cur=()=>st.players[st.cur];
 const mine=()=>st&&!st.over&&!isAI(cur())&&(!M.net||st.cur===me());
+/* cible invisible : trop sombre, ou quelqu'un devant */
+/* presque noir : dit tout de suite, même si rien ne cache la cible */
+let dark=false,dim0=0;
+const dusk=()=>{const l=cam.live?cam.light:255,t=performance.now();if(l>=(dark?18:13))dim0=0;else dim0||=t;const d=!!dim0&&t-dim0>1000;if(d!==dark){dark=d;renderCam();renderTest()}};
+const hidden=()=>cam.light<28?'Trop sombre':'Cible masquée';
 const canInput=()=>screen==='game'&&mine()&&!anim;
 function begin(m){
   clearTimeout(tm);adv=null;due=null;late=[];off=lateOff=held=false;if(asked)shut();agree=new Set();want=asked=false;M=m;st=replay(M.cfg,M.log);pend=[];sel=-1;oppLive=[];anim=false;before=null;clip.drop();banner();
@@ -459,7 +464,7 @@ function keepLate(q){if(late.length<3)late.push(q);navigator.vibrate?.(15);if(la
 /* Cible masquée, perdue puis retrouvée : dit à voix haute, le joueur est loin de l'écran */
 function onState(s){
   camState=s;renderCam();renderTest();if(screen!=='game'||!st||st.over)return;
-  if(s==='moved'&&!lostSaid&&(mine()||needClear)){lostSaid=true;say('Cible perdue. Vérifie le téléphone.')}
+  if(s==='moved'&&!lostSaid&&(mine()||needClear)){lostSaid=true;say(cam.light<28?'Trop sombre':'Cible perdue. Vérifie le téléphone.')}
   else if(s==='ready'){const w=lostSaid;lostSaid=false;if(due!=null)tellReady();else if(w)say(canInput()&&!pend.length&&!needClear?'Prêt':'Cible retrouvée')}
 }
 function put(d){
@@ -646,14 +651,15 @@ function renderCam(){
   const el=$('#cst');if(!st)return;let t='',w=false;
   if(st.over)t='';else if(M.net&&st.cur!==me()||isAI(cur()))t='Lance';
   else if(!cam.live){t=camState==='lost'&&setup.cam?'Caméra coupée':'À toi';w=t!=='À toi'}
-  else if(camState==='moved'){t='Cible perdue';w=true}
-  else if(camState==='seek'){t='Cible masquée';w=true}
+  else if(dark){t='Trop sombre';w=true}
+  else if(camState==='moved'){t=cam.light<28?'Trop sombre':'Cible perdue';w=true}
+  else if(camState==='seek'){t=hidden();w=true}
   else if(needClear){t=OUT;w=true}
   else if(preview(st,pend).turn.done)t=asks().length?'À confirmer':setup.auto&&!off&&!held?OUT:'Valide';
-  else t=camState==='init'?'Un instant':camState==='busy'?'Cible masquée':'Prêt';
+  else t=camState==='init'?'Un instant':camState==='busy'?hidden():'Prêt';
   el.textContent=t;el.classList.toggle('warn',w);
   /* image inutilisable : on le voit aussi de loin, sur la vidéo */
-  const pn=cam.video.closest('.pane'),hid=cam.live&&!st.over&&(camState==='moved'||camState==='seek');if(pn){pn.classList.toggle('off',hid);pn.dataset.off=camState==='moved'?'Cible perdue':'Cible masquée'}
+  const pn=cam.video.closest('.pane'),hid=cam.live&&!st.over&&(dark||camState==='moved'||camState==='seek');if(pn){pn.classList.toggle('off',hid);pn.dataset.off=cam.light<28?'Trop sombre':camState==='moved'?'Cible perdue':'Cible masquée'}
   cam.idle=!mine()&&!anim&&!needClear&&!cam.n&&camState==='ready';
   $('#empty').hidden=!(cam.live&&mine()&&(needClear||camState==='moved'));
   $('#empty').innerHTML=camState==='moved'?'Recaler la caméra':'La cible est vide';
