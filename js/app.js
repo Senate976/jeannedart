@@ -520,7 +520,7 @@ function near(n,m,x,y){
 let km=1;
 const quick=()=>!!setup.pad&&!cam.live;        /* la saisie des points n'existe que sans caméra */
 const keysHTML=(k,b)=>`<div class="keys k3">${[2,3].map(m=>`<button data-k="${m}" class="${k===m?'on':''}" aria-pressed="${k===m}">${m===2?'Double':'Triple'}</button>`).join('')}${b(0,0,'0')}</div><div class="keys">${Array.from({length:20},(_,i)=>b(i+1,k)).join('')}</div><div class="keys k2">${b(25,1)}${b(25,2)}</div>`;
-const keyBtn=x=>(n,m,l)=>{const k=pend.map((d,i)=>d.n===n&&(d.m===m||!n)?i+1:0).filter(Boolean).join(' ');return`<button data-n="${n}" data-m="${m}"${x}${n?'':' aria-label="Raté"'}>${l??lab(n,m)}${k?`<sup>${k}</sup>`:''}</button>`};
+const keyBtn=x=>(n,m,l)=>{const k=pend.map((d,i)=>d.n===n&&(d.m===m||!n)?i+1:0).filter(Boolean).join(' ');return`<button data-n="${n}" data-m="${m}"${x}${n?'':' aria-label="Raté"'}>${l??lab(n,m)}${k&&st.c.game==='x01'?`<sup>${k}</sup>`:''}</button>`};
 /* Clock : le numéro à toucher, dessiné comme sur la cible */
 function clockHTML(p,x,b){
   const t=p.target,A=30,q=(r,d)=>{const a=d*Math.PI/180;return(150+r*Math.sin(a)).toFixed(1)+' '+(262-r*Math.cos(a)).toFixed(1)},bull=t===21||!t;
@@ -654,8 +654,8 @@ function renderCam(){
 $('#empty').onclick=()=>{if(camState==='moved'){openCam(()=>{show('game');buildPanes();sendView();render()},!!M.net,'game');return}cam.reset();needClear=false;render()};
 
 /* ---------- Rendu ---------- */
-/* Cricket : trois cases à remplir ; fermé = bloc plein, avec les points qu'il rapporte encore */
-const mark=(p,n,ps)=>{const k=p.marks[n],pts=k>2&&st.c.cricket!=='nopoints'&&ps.some(q=>q!==p&&q.marks[n]<3);return`<div class="st" role="img" aria-label="${k>2?'fermé':k+' sur 3'}">${k>2?`<b>${pts?'+'+n:ic('ok')}</b>`:[0,1,2].map(i=>`<i class="${i<k?'on':''}"></i>`).join('')}</div>`};
+/* Cricket : trois cases à remplir ; fermé = bloc plein, foncé tant qu'on y marque, couleur de l'appli quand plus personne n'y marque */
+const mark=(p,n,ps)=>{const k=p.marks[n],all=k>2&&ps.length>1&&ps.every(q=>q.marks[n]>2);return`<div class="st" role="img" aria-label="${all?'fermé par tous':k>2?'fermé':k+' sur 3'}">${k>2?`<b class="${all?'all':''}"></b>`:[0,1,2].map(i=>`<i class="${i<k?'on':''}"></i>`).join('')}</div>`};
 const legs=p=>st.c.legs>1?`<span class="dots" role="img" aria-label="${p.legs} leg sur ${st.c.legs}">${'●'.repeat(p.legs)}${'○'.repeat(Math.max(0,st.c.legs-p.legs))}</span>`:'';
 const av=s=>s.darts?(s.pts/s.darts*3).toFixed(1):'–',tgt=t=>t>(st.c.clockEnd==='20'?20:21)?'Fini':t===21||t===0?'Bull':({double:'D',triple:'T'}[st.c.clockZone]||'')+t;
 /* 501 : le score reste celui du début de volée jusqu'à la validation ; seule la suggestion de finish suit les flèches */
@@ -668,7 +668,7 @@ function render(){
   $('#who').textContent=cur().name;
   let h='';for(let i=0;i<3;i++){const d=shown[i];h+=`<button class="slot${d?d.q?' q':' f':''}${sel===i?' sel':''}" data-s="${i}" ${ok&&(d||!T.done)?'':'disabled'} aria-label="Flèche ${i+1}${d?' : '+lab(d.n,d.m)+', toucher pour corriger':', saisir'}">${d?(clk&&T.got&&!T.got[i]?'0':lab(d.n,d.m))+(d.q?'?':''):i+1}</button>`}
   const sum=shown.reduce((s,d)=>s+d.v,0);
-  $('#slots').innerHTML=h+(g==='x01'?`<div class="tot${T.bust?' bust':''}">${T.bust?'Bust':sum}</div>`:`<div class="tot">${clk?((T.got||[]).reduce((a,b)=>a+b,0)||'0').toString().replace(/^(?=[1-9])/,'+'):val(pv.players[pv.cur])}</div>`);
+  $('#slots').innerHTML=h+(g==='x01'?`<div class="tot${T.bust?' bust':''}">${T.bust?'Bust':sum}</div>`:clk?'':`<div class="tot">${val(pv.players[pv.cur])}</div>`);
   const p=pv.players[pv.cur],rt=g==='x01'&&st.c.tips&&!T.done&&p.open?finishRoute(p.score,3-T.darts.length,st.c.out,isAI(p)||M.net&&pv.cur!==me()?undefined:odds(flat(stats.players[key(p.name)]).t)):null;
   $('#hint').innerHTML=rt?rt.map(t=>`<b>${lab(t.n,t.m)}</b>`).join(''):g==='x01'&&!p.open?'<span>Double pour entrer</span>':'';
   /* flèche douteuse : garder la lecture ou choisir un autre score probable, d'un toucher */
@@ -697,7 +697,7 @@ function renderScores(s){
     const two=ps.length<=2?ps.map((_,i)=>i):[s.cur,riv];
     const ro=(l,f,c)=>`<tr class="${c}">${two.length?[two[0],null,two[1]].map((i,k)=>k===1?`<th>${l}</th>`:i==null?'<td></td>':`<td class="${i===s.cur?'act':''}">${f(ps[i])}</td>`).join(''):''}</tr>`,ce=(n,i)=>i==null?'<td></td>':`<td class="${i===s.cur?'act':''}">${mark(ps[i],n,ps)}</td>`;
     const kp=quick(),ok=canInput(),kb=keyBtn(!ok||s.turn.done&&sel<0?' disabled':''),mid=n=>kp?`<th scope="row"><div class="ck3">${kb(n,1)}${kb(n,2)}${n===25?'':kb(n,3)}</div></th>`:`<th scope="row">${n===25?'Bull':n}</th>`;if(kp)el.innerHTML='';
-    (kp?$('#kp'):el).innerHTML=`<div class="crk${kp?' in':''}"><table><thead>${ro('',p=>esc(p.name),'nm')}${ro('Points',p=>p.points,'pt')}${ro('Legs',p=>p.legs+(s.c.legs>1?`<small> / ${s.c.legs}</small>`:''),'lg')}</thead><tbody>${CR.map(n=>`<tr class="${ps.length>1&&ps.every(p=>p.marks[n]>2)?'dead':''}">${ce(n,two[0])}${mid(n)}${ce(n,two[1])}</tr>`).join('')}${kp?`<tr class="z"><td></td><th><div class="ck3">${kb(0,0,'0')}</div></th><td></td></tr>`:''}</tbody></table></div>`;
+    (kp?$('#kp'):el).innerHTML=`<div class="crk${kp?' in':''}"><table><thead>${ro('',p=>`<span>${esc(p.name)}</span>`,'nm')}${ro('Points',p=>p.points,'pt')}${ro('Legs',p=>p.legs+(s.c.legs>1?`<small> / ${s.c.legs}</small>`:''),'lg')}</thead><tbody>${CR.map(n=>`<tr class="${ps.length>1&&ps.every(p=>p.marks[n]>2)?'dead':''}">${ce(n,two[0])}${mid(n)}${ce(n,two[1])}</tr>`).join('')}${kp?`<tr class="z"><td></td><th><div class="ck3">${kb(0,0,'0')}</div></th><td></td></tr>`:''}</tbody></table></div>`;
   }else el.innerHTML=`<div class="pcs" style="--c:${ps.length===1?1:2}">${ps.map((p,i)=>`<div class="pc ${i===s.cur?'act':''}"><div class="pn">${esc(p.name)} ${isAI(p)&&!/^(Bot|IA) /.test(p.name)?`<i>${LV[lvl(p)].n}</i>`:''} ${legs(p)}</div><div class="sline"><div class="ps">${val(p,i)}</div>${g==='x01'?`<dl><div><dt>Moyenne</dt><dd>${av(st.players[i].s)}</dd></div><div><dt>Dernière</dt><dd>${st.players[i].last??'–'}</dd></div></dl>`:''}</div>${g==='clock'?`<div class="bar"><i style="width:${Math.min(100,(s.c.clockStart==='bull'?p.target/(s.c.clockEnd==='20'?21:22):(p.target-1)/(s.c.clockEnd==='20'?20:21))*100)}%"></i></div>`:g==='double'?`<div class="bar"><i style="width:${p.s.darts/TRAIN*100}%"></i></div>`:''}</div>`).join('')}</div>`;
 }
 
