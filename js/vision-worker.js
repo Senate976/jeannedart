@@ -1,9 +1,10 @@
 import{fromTaps,CORNERS,project,homography}from'./vision.js';
 import{calibrate}from'./ai.js';
 import{Live}from'./tracker.js';
-import{run,warm}from'./engine.js';
+import{run,warm}from'./pool.js';
+import{thin}from'./queue.js';
 const HOT=[['tip',8,304],['fine',8,96]];
-let T=null,nf=0,busy=Promise.resolve();
+let T=null,nf=0,on=false,newest=0;const Q=[];
 let cv=null,cx=null;
 function im(m){
   if(!m.f)return{data:new Uint8ClampedArray(m.buf),width:m.W,height:m.H};
@@ -14,7 +15,18 @@ function im(m){
     return cx.getImageData(0,0,m.W,m.H);
   }finally{m.f.close()}
 }
-self.onmessage=e=>{const m=e.data;busy=busy.then(()=>handle(m)).catch(x=>{postMessage({k:'err',e:String(x?.message||x).slice(0,120),d:m.k});if(m.k==='frame'){try{T?.reset()}catch{}postMessage({k:'ack',n:0})}})};
+const fail=(x,d)=>{postMessage({k:'err',e:String(x?.message||x).slice(0,120),d});if(d==='frame'){try{T?.reset()}catch{}}};
+/* L'image est rangée tout de suite, avec son heure : pendant une lecture, on continue de regarder la cible */
+self.onmessage=e=>{const m=e.data;
+  if(m.k==='frame'){
+    try{const i=im(m);newest=m.t;Q.push({k:'frame',t:m.t,W:m.W,H:m.H,im:i});const F=Q.filter(q=>q.im),k=F.length;if(k>1){thin(F);if(F.length<k){const s=new Set(F);for(let j=Q.length-1;j>=0;j--)if(Q[j].im&&!s.has(Q[j]))Q.splice(j,1)}}}catch(x){fail(x,'frame')}
+    postMessage({k:'ack',n:T?.darts.length??0,ch:T?.n??0,ms:T?.ms,q:Q.length,view:view(m)});
+  }else{if(m.k==='init'||m.k==='reset')for(let j=Q.length-1;j>=0;j--)if(Q[j].im)Q.splice(j,1);Q.push(m)}
+  pump()};
+async function pump(){if(on)return;on=true;while(Q.length){const m=Q.shift();try{await handle(m)}catch(x){fail(x,m.k)}}on=false}
+/* aperçu : cible redressée, zones changées en rose */
+function view(m){
+  if(!(T?.c&&m.view&&++nf%3===0))return null;const c=T.c,k=T.mask,v=new Uint8ClampedArray(150*150*4);for(let i=0;i<22500;i++){const on=k&&k[i];v[i*4]=on?255:c[i*3];v[i*4+1]=on?0:c[i*3+1];v[i*4+2]=on?200:c[i*3+2];v[i*4+3]=255}return v}
 async function handle(m){
   if(m.k==='detect'){
     const i=im(m);let l=0,n=0;for(let k=0;k<i.data.length;k+=4*97){l+=i.data[k]+i.data[k+1]+i.data[k+2];n+=3}l/=n;
@@ -29,10 +41,5 @@ async function handle(m){
   /* avant / après de la dernière flèche, à la demande du joueur */
   else if(m.k==='shot'){const s=T?.shot||(T?.ref&&{before:T.ref.im,after:T.ref.im});postMessage({k:'shot',W:s?.after.width,H:s?.after.height,a:s?.before.data.slice(),b:s?.after.data.slice()})}
   else if(m.k==='photo'){const r=T?.photo(m.L);postMessage({k:'photo',r},r?[r.data.buffer]:[])}
-  else if(m.k==='frame'){
-    if(T&&m.W===T.W&&m.H===T.h)await T.feed(im(m),m.t);else m.f?.close();
-    /* aperçu : cible redressée, zones changées en rose */
-    let view=null;if(T?.c&&m.view&&++nf%3===0){const c=T.c,k=T.mask;view=new Uint8ClampedArray(150*150*4);for(let i=0;i<22500;i++){const on=k&&k[i];view[i*4]=on?255:c[i*3];view[i*4+1]=on?0:c[i*3+1];view[i*4+2]=on?200:c[i*3+2];view[i*4+3]=255}}
-    postMessage({k:'ack',n:T?.darts.length??0,ch:T?.n??0,ms:T?.ms,view});
-  }
+  else if(m.k==='frame'&&T&&m.W===T.W&&m.H===T.h){T.back=newest-m.t;await T.feed(m.im,m.t)}
 }

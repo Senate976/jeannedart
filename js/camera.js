@@ -1,5 +1,6 @@
 /* Caméra : flux vidéo, recadrage pleine résolution autour de la cible, envoi au détecteur */
 import{CORNERS,project,homography}from'./vision.js';
+import{EVERY}from'./queue.js';
 /* Même cible retrouvée ailleurs dans l'image : garde le sens du 20 */
 export function sameUp(pts,old){
   const ang=H=>{const a=project(H,0,0),b=project(H,0,-100);return Math.atan2(b[1]-a[1],b[0]-a[0])},h=homography(pts),z=ang(homography(old));let best=null;
@@ -21,7 +22,7 @@ export class Camera{
     if(!this.wk){this.wk=new Worker(new URL('./vision-worker.js',import.meta.url),{type:'module'});this.wk.onmessage=e=>this.msg(e.data);this.wk.onerror=e=>{e.preventDefault?.();this.wait=false;this.det?.({score:0});this.det=null;this.on.error?.({e:e.message||'analyse impossible',d:'worker'})}}
   }
   msg(m){
-    if(m.k==='ack'){this.wait=false;this.n=m.n;const t=performance.now();this.fps=(this.fps||10)*.9+100/Math.max(20,t-(this.ta||0));this.ta=t;this.on.frame?.(m)}
+    if(m.k==='ack'){this.wait=false;this.n=m.n;this.q=m.q||0;const t=performance.now();this.fps=(this.fps||10)*.9+100/Math.max(20,t-(this.ta||0));this.ta=t;this.on.frame?.(m)}
     else if(m.k==='err'){if(m.d==='frame')this.bm=false;this.det?.({score:0});this.det=null;this.on.error?.(m)}
     else if(m.k==='photo'){this.ph?.(m.r);this.ph=null}
     else if(m.k==='shot'){this.sh?.(m);this.sh=null}
@@ -60,7 +61,7 @@ export class Camera{
     this.wait=false;this.n=0;clearInterval(this.tm);this.tm=setInterval(()=>this.tick(),45);
   }
   tick(){
-    const v=this.video,c=this.crop;if(this.wait&&performance.now()-this.ts>9000)this.wait=false;if(this.wait||!c||v.readyState<2||document.hidden||this.idle&&performance.now()-(this.ts||0)<220)return;
+    const v=this.video,c=this.crop;if(this.wait&&performance.now()-this.ts>9000)this.wait=false;if(this.wait||!c||v.readyState<2||document.hidden||performance.now()-(this.ts||0)<(this.idle?220:this.q>1?EVERY:0))return;
     if(v.videoWidth!==c.vw||v.videoHeight!==c.vh){clearInterval(this.tm);this.crop=null;this.state('moved');return}
     this.wait=true;this.ts=performance.now();this.send('frame');
   }

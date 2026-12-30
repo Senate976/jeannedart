@@ -24,6 +24,9 @@ const shut=f=>{$('#modal').classList.remove('on');onYes=onNo=null;f?.()};
 $('#mno').onclick=()=>shut(onNo);$('#myes').onclick=()=>shut(onYes);
 
 /* ---------- Voix du marqueur ---------- */
+/* Un tic discret à chaque flèche vue : on sait qu'elle compte sans regarder le téléphone. Coupé avec la voix */
+let ac=null;const wakeAudio=()=>{try{ac??=new AudioContext();if(ac.state==='suspended')ac.resume()}catch{}};addEventListener('pointerup',wakeAudio);
+function tic(){if(!setup.voice||ac?.state!=='running')return;const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(1250,t);o.frequency.exponentialRampToValueAtTime(820,t+.06);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.35,t+.006);g.gain.exponentialRampToValueAtTime(.0001,t+.11);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.12)}
 function say(t){if(!setup.voice||!t)return;t=t.replace(/\bbust\b/gi,'Beust');try{if(window.DVAndroid)return window.DVAndroid.speak(t);const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';u.rate=1.05;speechSynthesis.cancel();speechSynthesis.speak(u)}catch{}}
 
 /* ---------- Accueil ---------- */
@@ -395,14 +398,14 @@ function commit(darts){
     /* flèches déjà lancées avant la validation : elles comptent pour cette volée */
     if(L.length&&canInput()){for(const q of L)q.miss?onMiss(q.miss):onDart(q.b);if(lo)onCleared();return}
     if(L.length&&cam.n>0){needClear=true;cam.over()}
-    ready(!isAI(p)&&g==='x01'&&finishRoute(p.score,3,st.c.out)&&p.open?p.name+', '+p.score+' pour finir':s.legsPlayed?call():'');kick()};tm=setTimeout(adv,s.over||s.legWon?2300:1300);
+    ready(!isAI(p)&&g==='x01'&&finishRoute(p.score,3,st.c.out)&&p.open?p.name+', '+p.score+' pour finir':s.legsPlayed?call():'');kick()};tm=setTimeout(adv,s.over||s.legWon?1900:isAI(who)?900:1100);
 }
 const spoken=d=>!d.n?'raté':d.n===25?(d.m===2?'bull':'vingt-cinq'):(d.m===3?'triple ':d.m===2?'double ':'')+d.n;
 function kick(){
   if(!st||st.over||!isAI(cur()))return;
   const v=aiVolley(st,forms[st.cur+M.id]??=newForm());let i=0;anim=true;
-  const step=()=>{if(i<v.length){pend.push(v[i++]);render();tm=setTimeout(step,i<v.length?800:900)}else{pend=[];commit(v)}};
-  tm=setTimeout(step,900);
+  const step=()=>{if(i<v.length){pend.push(v[i++]);render();tm=setTimeout(step,i<v.length?380:480)}else{pend=[];commit(v)}};
+  tm=setTimeout(step,450);
 }
 const live=()=>M?.net&&net?.send({t:'live',d:pend});
 /* ---------- Arbitre photo : l'adversaire voit la volée de près ; ne rien faire, c'est accepter ---------- */
@@ -446,7 +449,7 @@ function tellReady(){
   if(pend.length){due=null;return}
   if(needClear||camState!=='ready')return;due=null;say('Prêt'+(t?'. '+t:''));
 }
-function tellDoubt(){const L=doubts(),k=L.join();if(L.length&&k!==dsaid)say(`Flèche${L.length>1?'s':''} ${L.join(' et ')} à confirmer`);dsaid=k}
+function tellDoubt(){const L=asks(),k=L.join();if(L.length&&k!==dsaid)say(`Flèche${L.length>1?'s':''} ${L.join(' et ')} à confirmer`);dsaid=k}
 /* Volée finie et flèches retirées, mais pas encore validée : les flèches suivantes sont gardées pour la prochaine */
 let late=[],off=false,lateOff=false;
 const early=()=>off&&!needClear&&canInput()&&preview(st,pend).turn.done;
@@ -472,7 +475,7 @@ function onDart(b){
   if(pend.some(p=>!p.auto&&(p.x!=null&&Math.hypot(p.x-b.x,p.y-b.y)<25||p.pad&&p.n===h.n)))return;      /* déjà saisie à la main */
   /* un zéro déduit à tort ne prend pas la place d'une vraie flèche */
   const f=pend.length===3?pend.findIndex(p=>p.guess):-1;if(f>=0){pend.splice(f,1);clearTimeout(tsay)}
-  if(preview(st,pend).turn.done)return;sel=-1;navigator.vibrate?.(15);put(h);
+  if(preview(st,pend).turn.done)return;sel=-1;navigator.vibrate?.(15);tic();put(h);
 }
 /* Flèche ratée. Rebond, flèche au sol ou hors de la cible : 0. Restée plantée mais illisible : sa place probable, à confirmer */
 const ZERO=()=>({n:0,m:0,v:0,auto:1,q:1,guess:1});
@@ -495,9 +498,11 @@ function onCleared(){if(screen==='test'){T.vol=[];renderTest();return}if(late.le
   /* flèches retirées : ce que la caméra n'a pas vu devient un 0 à confirmer */
   if(canInput()&&pend.length&&pend.some(p=>p.auto))while(pend.length<3&&!preview(st,pend).turn.done)pend.push(ZERO());off=!anim&&mine()&&pend.length>0&&preview(st,pend).turn.done;live();render();
   if(canInput()&&pend.length){clearTimeout(tsay);tellDoubt()}tellReady();autoValid()}
-/* Validation automatique (d'origine, se coupe dans les réglages) : flèches retirées et aucun doute, la volée est validée. Fin de manche et doutes se confirment toujours */
+/* Validation automatique (d'origine, se coupe dans les réglages) : flèches retirées, la volée est validée, fin de manche comprise, sans toucher le téléphone.
+   Une flèche lue mais incertaine passe avec sa valeur la plus probable (elle reste marquée, « annuler » permet de corriger). On ne demande que pour une flèche pas vue ou tombée, ou un doute sur le coup gagnant */
+const asks=()=>setup.auto&&!wk?pend.flatMap((p,i)=>p.q&&p.guess!=null?[i+1]:[]):doubts();
 let held=false;
-function autoValid(){if(setup.auto&&off&&!held&&!wk&&!pad&&sel<0&&canInput()&&pend.length&&!doubts().length&&preview(st,pend).turn.done)valid()}
+function autoValid(){if(setup.auto&&off&&!held&&!pad&&sel<0&&canInput()&&pend.length&&!asks().length&&preview(st,pend).turn.done)valid()}
 function valid(){if(!canInput()||(!pend.length&&!confirmEmpty()))return;clearTimeout(tsay);const d=pend.map(({n,m,v,x,y,est})=>x==null||est?{n,m,v}:{n,m,v,x,y});const auto=pend.some(p=>p.auto);if(M.net)net?.send({t:'vol',id:M.id,n:M.log.length,d});commit(d);if(M.net&&auto)sendPhoto()}
 /* Le double qui termine : la manche s'arrête là, on demande juste de confirmer */
 let wk='',wt=0;const g0=()=>st.c.game;
@@ -642,7 +647,7 @@ function renderCam(){
   else if(camState==='moved'){t='Cible perdue';w=true}
   else if(camState==='seek'){t='Cible masquée';w=true}
   else if(needClear){t=OUT;w=true}
-  else if(preview(st,pend).turn.done)t=doubts().length?'À confirmer':setup.auto&&!off&&!held?OUT:'Valide';
+  else if(preview(st,pend).turn.done)t=asks().length?'À confirmer':setup.auto&&!off&&!held?OUT:'Valide';
   else t=camState==='init'?'Un instant':camState==='busy'?'Cible masquée':'Prêt';
   el.textContent=t;el.classList.toggle('warn',w);
   /* image inutilisable : on le voit aussi de loin, sur la vidéo */
