@@ -1,2 +1,2 @@
 /* Numéro affiché dans les réglages */
-export const VERSION='6.26';
+export const VERSION='6.27';

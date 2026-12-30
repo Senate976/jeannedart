@@ -1,5 +1,5 @@
 import{ORDER,RAD,CR,aimPoint,hitAt,lab,newState,applyDart,playVolley,nextTurn,replay,preview,finishRoute,cleanVolley,canWin,TRAIN,aiVolley,newForm,isAI,lvl,LV,DEFAULT_RULES}from'./core.js';import{aimed,odds,bestDoubles,weakDouble,KEEP}from'./aim.js';import{clip}from'./clip.js';
-import{homography,project,rotate}from'./vision.js';
+import{homography,project,rotate,cameraFoot}from'./vision.js';
 import{Camera,sameUp}from'./camera.js';import{Net,MAXP,newCode,cleanCode,testNet}from'./net.js';import{SITE}from'./config.js';import{club,NAV}from'./club.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -147,6 +147,8 @@ async function openCam(go,mic,back='home'){
   $('#stage').prepend(cam.video);cam.video.removeAttribute('style');cam.video.play().catch(()=>{});autoCal();
 }
 /* Recherche en continu, sans rien demander ; taps = points touchés à la main */
+/* angle de vue en degrés : 90 = pile en face. De côté ou d'en bas, les fléchettes se cachent entre elles */
+const tilt=p=>{try{const F=cameraFoot(homography(p),cam.video.videoWidth,cam.video.videoHeight);return Math.atan2(F.z,Math.hypot(F.x,F.y))*57.3||90}catch{return 90}};
 let calRun=0,taps=null,turn=false;   /* turn : sens du 20 choisi à la main */
 const calUI=ok=>{$('#cok').hidden=!ok;$('#cturn').hidden=!ok;$('#chand').hidden=!cam.live;$('#scan').hidden=ok||!!taps;$('#cam').classList.toggle('found',ok);$('#chand').lastElementChild.textContent=taps?'Refaire':'À la main';$('#stage').classList.toggle('pick',!!taps&&!ok)};
 async function autoCal(){
@@ -159,7 +161,7 @@ async function autoCal(){
       /* le sens du 20 doit être certain ; chiffres illisibles trop longtemps : on propose, le joueur vérifie */
       if(r.sure)sure=true;else blur||=Date.now();
       if((r.n>=50||near(r.pts,last))&&(turn||r.sure||sure&&cpts||Date.now()-blur>4000)){cpts=turn||!r.sure&&sure&&cpts?sameUp(r.pts,cpts):r.pts;const c=[0,1].map(i=>cpts.reduce((s,p)=>s+p[i],0)/4),d=2*Math.max(...cpts.map(p=>Math.hypot(p[0]-c[0],p[1]-c[1])));
-        cmsg(d<Math.max(W,cam.video.videoHeight)*.29?'Un peu loin, rapproche-toi':sure||turn?'Cible trouvée':'Le 20 est-il au bon endroit ?');calUI(true);drawCal();cam.warm()}
+        cmsg(d<Math.max(W,cam.video.videoHeight)*.29?'Un peu loin, rapproche-toi':sure||turn?(a=>a<40?'Mets-toi plus en face':a<62?'Cible trouvée · plus de face si possible':'Cible trouvée')(tilt(cpts)):'Le 20 est-il au bon endroit ?');calUI(true);drawCal();cam.warm()}
       else if(!cpts&&blur&&Date.now()-t0>1500)cmsg('Lecture des chiffres');
       last=r.pts;
     }else{last=null;if(++miss>2&&cpts){cpts=null;calUI(false);drawCal()}
