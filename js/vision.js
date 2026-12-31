@@ -196,7 +196,9 @@ export class Tracker{
   /* Référence grossière : valeurs mini et maxi du voisinage, pour absorber les petits mouvements aux bords */
   mkRef(c){const N=N1,lo=new Float32Array(c.length),hi=new Float32Array(c.length);
     for(let y=0;y<N;y++)for(let x=0;x<N;x++)for(let k=0;k<3;k++){let a=1e9,b=-1e9;for(let j=Math.max(0,y-1);j<=Math.min(N-1,y+1);j++)for(let i=Math.max(0,x-1);i<=Math.min(N-1,x+1);i++){const v=c[(j*N+i)*3+k];if(v<a)a=v;if(v>b)b=v}const p=(y*N+x)*3+k;lo[p]=a;hi[p]=b}
-    return{c,lo,hi}}
+    /* clarté de la cible : dans la pénombre tous les écarts rétrécissent, le seuil suit */
+    const L=[];for(let i=1;i<c.length;i+=51)if(c[i]>=0)L.push(c[i]);L.sort((a,b)=>a-b);
+    return{c,lo,hi,k:Math.max(.5,Math.min(1,(L[L.length*.85|0]??255)/110))}}
   /* Éclairement local : rapport médian par bloc et par couleur, interpolé */
   gain(c,r){const N=N1,S=N/GB,F=new Float32Array(GB*GB*3),all=[[],[],[]];
     for(let by=0;by<GB;by++)for(let bx=0;bx<GB;bx++)for(let k=0;k<3;k++){const v=[];for(let y=by*S+1|0;y<(by+1)*S;y+=3)for(let x=bx*S+1|0;x<(bx+1)*S;x+=3){const p=(y*N+x)*3+k;if(r[p]>22&&r[p]<246)v.push((c[p]+3)/(r[p]+3))}
@@ -206,10 +208,10 @@ export class Tracker{
     const o=new Float32Array(N*N*3);
     for(let y=0;y<N;y++){const v=Math.min(GB-1,Math.max(0,y/S-.5)),j=Math.min(GB-2,v|0),fy=v-j;for(let x=0;x<N;x++){const u=Math.min(GB-1,Math.max(0,x/S-.5)),i=Math.min(GB-2,u|0),fx=u-i,a=(j*GB+i)*3,b=a+GB*3;for(let k=0;k<3;k++)o[(y*N+x)*3+k]=(F[a+k]*(1-fx)+F[a+3+k]*fx)*(1-fy)+(F[b+k]*(1-fx)+F[b+3+k]*fx)*fy}}
     return o}
-  /* Zones changées par rapport à une référence */
+  /* Zones changées par rapport à une référence. Un blanc saturé a perdu sa vraie valeur : il est jugé avec tolérance */
   changed(c,R,th=this.th){
-    const N=N1,g=this.gain(c,R.c),m=new Uint8Array(N*N),o=new Uint8Array(N*N);let n=0;
-    for(let i=0,p=0;i<N*N;i++,p+=3){if(c[p]<0||R.lo[p]<0)continue;let e=0;for(let k=0;k<3;k++){const v=c[p+k],h=R.hi[p+k]*g[p+k],l=R.lo[p+k]*g[p+k];e+=v>h?v-h:v<l?l-v:0}if(e>th)m[i]=1}
+    const N=N1,g=this.gain(c,R.c),m=new Uint8Array(N*N),o=new Uint8Array(N*N);let n=0;th*=R.k??1;
+    for(let i=0,p=0;i<N*N;i++,p+=3){if(c[p]<0||R.lo[p]<0)continue;let e=0;for(let k=0;k<3;k++){const v=c[p+k],q=R.hi[p+k],h=q>=248&&g[p+k]<1?Math.min(255,q*g[p+k]*1.3):q*g[p+k],l=Math.min(250,R.lo[p+k]*g[p+k]);e+=v>h?v-h:v<l?l-v:0}if(e>th)m[i]=1}
     for(let y=1;y<N-1;y++)for(let x=1;x<N-1;x++){const i=y*N+x;if(m[i]&&m[i-1]+m[i+1]+m[i-N]+m[i+N]+m[i-N-1]+m[i-N+1]+m[i+N-1]+m[i+N+1]>1){o[i]=1;n++}}
     return{m:o,n,g};
   }

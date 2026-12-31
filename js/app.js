@@ -149,19 +149,33 @@ async function openCam(go,mic,back='home'){
 /* Recherche en continu, sans rien demander ; taps = points touchés à la main */
 /* angle de vue en degrés : 90 = pile en face. De côté ou d'en bas, les fléchettes se cachent entre elles */
 const tilt=p=>{try{const F=cameraFoot(homography(p),cam.video.videoWidth,cam.video.videoHeight);return Math.atan2(F.z,Math.hypot(F.x,F.y))*57.3||90}catch{return 90}};
+/* une partie de la zone de jeu sort-elle de l'image ? */
+const outside=p=>{const M=homography(p),W=cam.video.videoWidth,H=cam.video.videoHeight,m=Math.max(W,H)*.004;for(let i=0;i<36;i++){const[x,y]=project(M,170*Math.sin(i*Math.PI/18),-170*Math.cos(i*Math.PI/18));if(!(x>-m&&y>-m&&x<W+m&&y<H+m))return true}return false};
 let calRun=0,taps=null,turn=false;   /* turn : sens du 20 choisi à la main */
 const calUI=ok=>{$('#cok').hidden=!ok;$('#cturn').hidden=!ok;$('#chand').hidden=!cam.live;$('#scan').hidden=ok||!!taps;$('#cam').classList.toggle('found',ok);$('#chand').lastElementChild.textContent=taps?'Refaire':'À la main';$('#stage').classList.toggle('pick',!!taps&&!ok)};
 async function autoCal(){
-  const run=++calRun;taps=null;turn=false;cpts=null;let last=null,miss=0,blur=0,sure=false;const t0=Date.now();calUI(false);drawCal();cmsg('Recherche de la cible');
+  const run=++calRun;taps=null;turn=false;cpts=null;let last=null,miss=0,blur=0,sure=false,cut=0,big=Date.now();const t0=Date.now();calUI(false);drawCal();cmsg('Recherche de la cible');
   while(run===calRun&&screen==='cam'&&cam.live){
     const r=await cam.detect();if(run!==calRun||screen!=='cam')return;
     const W=cam.video.videoWidth,near=(a,b)=>a&&b&&Math.max(...a.map((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])))<W*.012;
+    /* cible qui déborde de l'image : objectif plus large, tout seul ; sinon il faut reculer. Une cible coupée n'est jamais validée */
+    const span=r.ok?2*Math.max(...r.pts.map(p=>Math.hypot(p[0]-r.pts.reduce((s,q)=>s+q[0],0)/4,p[1]-r.pts.reduce((s,q)=>s+q[1],0)/4))):0,free=!(net&&Object.keys(streams).length),swap=async(f,t)=>{if(!free)return false;const ok=await f();if(run!==calRun||screen!=='cam')return null;if(ok){last=cpts=null;miss=cut=blur=0;big=Date.now();calUI(false);drawCal();cmsg(t)}return ok};
+    if(r.ok&&outside(r.pts)){
+      cut||=Date.now();cpts=last=null;calUI(false);drawCal();cmsg('Cible coupée');
+      if(Date.now()-cut>1500){const k=await swap(()=>cam.widen(),'Grand-angle');if(k===null)return;if(!k)cmsg('Recule un peu')}
+      await new Promise(z=>setTimeout(z,300));continue;
+    }
+    cut=0;
+    if(r.ok&&span<Math.max(W,cam.video.videoHeight)*.2&&cam.home){const k=await swap(()=>cam.narrow(),'Recherche de la cible');if(k===null)return;if(k)continue}
+    if(r.ok&&span<760){const k=await swap(()=>cam.sharper(),'Cible trouvée');if(k===null)return;if(k)continue}
+    if(r.ok){let k=false;while(await cam.expose(r.pts)){k=true;if(run!==calRun||screen!=='cam')return}if(run!==calRun||screen!=='cam')return;if(k&&!cpts)continue}
+    if(!r.ok&&!cpts&&r.light>=38&&Date.now()-big>8000){big=Date.now();const k=await swap(()=>cam.widen(),'Recherche de la cible');if(k===null)return;if(k)continue}
     if(r.ok){
-      miss=0;
+      miss=0;big=Date.now();
       /* le sens du 20 doit être certain ; chiffres illisibles trop longtemps : on propose, le joueur vérifie */
       if(r.sure)sure=true;else blur||=Date.now();
       if((r.n>=50||near(r.pts,last))&&(turn||r.sure||sure&&cpts||Date.now()-blur>4000)){cpts=turn||!r.sure&&sure&&cpts?sameUp(r.pts,cpts):r.pts;const c=[0,1].map(i=>cpts.reduce((s,p)=>s+p[i],0)/4),d=2*Math.max(...cpts.map(p=>Math.hypot(p[0]-c[0],p[1]-c[1])));
-        cmsg(d<Math.max(W,cam.video.videoHeight)*.29?'Un peu loin, rapproche-toi':sure||turn?(a=>a<40?'Mets-toi plus en face':a<62?'Cible trouvée · plus de face si possible':'Cible trouvée')(tilt(cpts)):'Le 20 est-il au bon endroit ?');calUI(true);drawCal();cam.warm()}
+        cmsg(d<540?'Un peu loin, rapproche-toi':sure||turn?tilt(cpts)<40&&d<Math.max(W,cam.video.videoHeight)*.42?'Mets-toi plus en face':'Cible trouvée':'Le 20 est-il au bon endroit ?');calUI(true);drawCal();cam.warm()}
       else if(!cpts&&blur&&Date.now()-t0>1500)cmsg('Lecture des chiffres');
       last=r.pts;
     }else{last=null;if(++miss>2&&cpts){cpts=null;calUI(false);drawCal()}

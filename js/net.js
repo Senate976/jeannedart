@@ -92,7 +92,7 @@ export class Net{
   }
   /* n'envoie l'image que lorsqu'elle est regardée ; la voix passe toujours */
   show(on,max){if(this.gate?.on===on&&this.gate.max===max)return;this.gate={on,max};for(const c of this.calls.values())this.rate(c)}
-  rate(c){const g=this.gate,s=c.peerConnection?.getSenders().find(q=>q.track?.kind==='video');if(!g||!s)return;try{const q=s.getParameters();if(!q.encodings?.length)return;q.encodings[0].active=g.on;if(g.max)q.encodings[0].maxBitrate=g.max;else delete q.encodings[0].maxBitrate;s.setParameters(q).catch(()=>{})}catch{}}
+  rate(c){const g=this.gate,s=c.peerConnection?.getSenders().find(q=>q.track?.kind==='video');if(!g||!s)return;try{const q=s.getParameters();if(!q.encodings?.length)return;q.encodings[0].active=g.on;const w=s.track.getSettings?.().width||0,h=s.track.getSettings?.().height||0;q.encodings[0].scaleResolutionDownBy=Math.max(1,Math.max(w,h)/1920);if(g.max)q.encodings[0].maxBitrate=g.max;else delete q.encodings[0].maxBitrate;s.setParameters(q).catch(()=>{})}catch{}}
   close(){this.send({t:'bye'});this.dead=true;clearInterval(this.hb);clearTimeout(this.rt);setTimeout(()=>this.peer.destroy(),300)}
 }
 

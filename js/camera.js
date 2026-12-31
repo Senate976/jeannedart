@@ -16,10 +16,59 @@ export class Camera{
     const video={facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio={echoCancellation:true,noiseSuppression:true};
     try{this.stream=await navigator.mediaDevices.getUserMedia({video,audio:mic?audio:false})}
     catch(e){if(!mic)throw e;this.stream=await navigator.mediaDevices.getUserMedia({video});this.noMic=true}
-    this.stream.getVideoTracks()[0].onended=()=>this.on.lost?.();
+    this.stream.getVideoTracks()[0].onended=()=>this.on.lost?.();this.lens=null;this.back1=false;
     this.video.srcObject=this.stream;await this.video.play().catch(()=>{});
     for(let i=0;i<100&&!this.video.videoWidth;i++)await new Promise(r=>setTimeout(r,50));
     if(!this.wk){this.wk=new Worker(new URL('./vision-worker.js',import.meta.url),{type:'module'});this.wk.onmessage=e=>this.msg(e.data);this.wk.onerror=e=>{e.preventDefault?.();this.wait=false;this.det?.({score:0});this.det=null;this.on.error?.({e:e.message||'analyse impossible',d:'worker'})}}
+  }
+  /* Cible trop grande pour l'image (téléphone tout près, sur l'anneau lumineux) : dézoome, sinon passe à l'objectif grand-angle.
+     Renvoie true si la vue a changé ; à rappeler tant que la cible n'entre pas */
+  async widen(){
+    const old=this.stream?.getVideoTracks()[0];if(!old||this.widening)return false;this.widening=true;
+    try{
+      const c=old.getCapabilities?.()||{},z=old.getSettings?.().zoom;
+      if(c.zoom&&z>c.zoom.min+.01){await old.applyConstraints({advanced:[{zoom:c.zoom.min}]}).catch(()=>{});const n=old.getSettings().zoom;if(n<z-.01){await new Promise(r=>setTimeout(r,400));return true}}
+      if(!this.lens){
+        const L=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId),me=old.getSettings?.().deviceId,front=/front|avant|user|facetime|selfie/i,wide=/ultra|0[.,]5/i,tele=/tele|télé|t[eé]l[eé]objectif/i;
+        this.home=me;this.lens=L.filter(d=>d.deviceId!==me&&d.label&&!front.test(d.label)&&!tele.test(d.label)).sort((a,b)=>wide.test(b.label)-wide.test(a.label)).map(d=>d.deviceId)}
+      const id=this.lens.shift();if(!id){if(this.home&&old.getSettings?.().deviceId!==this.home&&!this.back1){this.back1=true;return await this.lensTo(this.home)}return false}
+      return await this.lensTo(id);
+    }catch{return false}finally{this.widening=false}
+  }
+  /* Cible petite dans l'image : la caméra passe en 4K si elle le peut. Deux fois plus de détails pour lire les pointes de loin */
+  async sharper(){
+    const t=this.stream?.getVideoTracks()[0],v=this.video;if(!t||this.widening||t===this.hd||Math.max(v.videoWidth,v.videoHeight)>2600)return false;this.hd=t;this.widening=true;
+    try{const w=v.videoWidth,c=t.getCapabilities?.(),m=c?.width?.max;if(m&&m<2500)return false;
+      await t.applyConstraints({width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30}});for(let i=0;i<30&&v.videoWidth===w;i++)await new Promise(r=>setTimeout(r,60));
+      if(v.videoWidth===w)return false;await new Promise(r=>setTimeout(r,300));return v.videoWidth>w}catch{return false}finally{this.widening=false}
+  }
+  /* Luminosité réglée sur la cible, pas sur la pièce : un anneau lumineux brûle les cases blanches, une pièce sombre éteint tout. Renvoie true si l'image va changer */
+  async expose(pts){
+    const t=this.stream?.getVideoTracks()[0],v=this.video,W=v.videoWidth,H=v.videoHeight;if(!t||this.widening)return false;
+    const c=t.getCapabilities?.().exposureCompensation;if(!c||!(c.max>c.min))return false;if(this.ev?.t!==t)this.ev={t,n:0,v:t.getSettings?.().exposureCompensation||0};const e=this.ev;if(e.n>7)return false;
+    const k=360/Math.max(W,H),g=this.ec??=document.createElement('canvas');g.width=Math.round(W*k);g.height=Math.round(H*k);const x=g.getContext('2d',{willReadFrequently:true});x.drawImage(v,0,0,g.width,g.height);const d=x.getImageData(0,0,g.width,g.height).data,M=homography(pts),L=[];let b=0;
+    for(let r=20;r<165;r+=9)for(let a=0;a<60;a++){const p=project(M,r*Math.cos(a*Math.PI/30),r*Math.sin(a*Math.PI/30)),X=Math.round(p[0]*k),Y=Math.round(p[1]*k);if(X<0||Y<0||X>=g.width||Y>=g.height)continue;const i=(Y*g.width+X)*4;L.push((d[i]+d[i+1]+d[i+2])/3);if(Math.min(d[i],d[i+1],d[i+2])>=249)b++}
+    if(L.length<400)return false;b/=L.length;const m=L.sort((p,q)=>p-q)[L.length*.85|0];
+    /* s'assombrit dès que des cases brûlent ; ne s'éclaircit que si rien ne brûle, pour ne pas osciller */
+    const s=b>.06?(b>.2?-1:-.5):m<145&&b<.01&&!e.down?(m<75?1:.5):0;if(!s)return false;if(s<0)e.down=true;
+    const n=Math.max(c.min,Math.min(c.max,Math.round((e.v+s)/(c.step||.1))*(c.step||.1)));if(Math.abs(n-e.v)<.05)return false;e.n++;
+    try{await t.applyConstraints({advanced:[{...(c.zoom?{zoom:t.getSettings().zoom}:{}),exposureCompensation:n}]});e.v=n;await new Promise(r=>setTimeout(r,450));return true}catch{e.n=99;return false}
+  }
+  /* Le téléphone a reculé : l'objectif principal, plus net, revient */
+  async narrow(){
+    const old=this.stream?.getVideoTracks()[0];if(!old||this.widening)return false;this.widening=true;
+    try{const g=old.getSettings?.()||{},c=old.getCapabilities?.()||{};
+      if(this.home&&g.deviceId!==this.home){this.lens=null;this.back1=false;return await this.lensTo(this.home)}
+      if(c.zoom&&c.zoom.min<.99&&g.zoom<.99){await old.applyConstraints({advanced:[{zoom:1}]}).catch(()=>{});await new Promise(r=>setTimeout(r,400));return true}
+      return false}catch{return false}finally{this.widening=false}
+  }
+  /* Change d'objectif sans toucher au micro. En cas d'échec, l'ancien revient */
+  async lensTo(id){
+    const st=this.stream,old=st.getVideoTracks()[0],was=old.getSettings?.().deviceId,open=d=>navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:d},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}});
+    old.onended=null;old.stop();let n=null,ok=true;try{n=await open(id)}catch{ok=false;n=was?await open(was).catch(()=>null):null}
+    if(!n||this.stream!==st){n?.getTracks().forEach(t=>t.stop());if(this.stream===st)this.on.lost?.();return false}
+    const t=n.getVideoTracks()[0];t.onended=()=>this.on.lost?.();st.removeTrack(old);st.addTrack(t);this.crop=null;this.video.srcObject=st;await this.video.play().catch(()=>{});
+    for(let i=0;i<40&&!this.video.videoWidth;i++)await new Promise(r=>setTimeout(r,50));await new Promise(r=>setTimeout(r,350));return ok;
   }
   msg(m){
     if(m.k==='ack'){this.wait=false;this.n=m.n;this.q=m.q||0;this.light=m.l??255;const t=performance.now();this.fps=(this.fps||10)*.9+100/Math.max(20,t-(this.ta||0));this.ta=t;this.on.frame?.(m)}
