@@ -59,18 +59,19 @@ export const DEFAULT_RULES={legs:1,start:501,in:'straight',out:'double',tips:tru
 function mkPlayer(p,c){
   const b={name:p.name,type:p.type,legs:0,last:null,hits:{},miss:0,s:{darts:0,legDarts:0}};
   if(c.game==='x01')Object.assign(b.s,{pts:0,f9d:0,f9p:0,t180:0,t140:0,t100:0,hi:0,coA:0,coH:0,hiCo:0,bestLeg:0,legTurns:0});
-  else if(c.game==='cricket')b.s.marks=0;else if(c.game==='double')b.s.hits=0;else Object.assign(b.s,{hits:0,fins:[]});
+  else if(c.game==='cricket')b.s.marks=0;else if(c.game==='train')b.s.hits=0;else Object.assign(b.s,{hits:0,fins:[]});
   resetLeg(b,c);return b;
 }
 function resetLeg(p,c){
   p.s.legDarts=0;p.last=null;
   if(c.game==='x01'){p.score=c.start;p.open=c.in!=='double';p.s.legTurns=0}
   else if(c.game==='cricket'){p.marks=Object.fromEntries(CR.map(n=>[n,0]));p.points=0}
-  else if(c.game==='double')p.target=c.target===25?21:c.target;
+  else if(c.game==='train'){const n=new Set(c.zone.map(k=>+k.split('.')[0]));p.target=n.size>1?-1:n.has(25)?21:[...n][0]}
   else{p.target=c.clockStart==='bull'?0:1}
 }
 const mkTurn=st=>{const p=st.players[st.cur];return{darts:[],start:p.score??0,open:p.open,done:false,bust:false,checkout:false,pts:0}};
 export function newState(cfg){
+  if(cfg.game==='double')cfg={...cfg,game:'train',zone:[cfg.target+'.2'],n:30};   /* séance commencée avant la 6.30 */
   const c={...DEFAULT_RULES,...cfg},f=(c.first||0)%c.players.length;
   const st={c,players:c.players.map(p=>mkPlayer(p,c)),cur:f,starter:f,leg:1,legsPlayed:0,over:false,winner:-1,legWon:false};
   st.turn=mkTurn(st);return st;
@@ -81,7 +82,7 @@ export function applyDart(st,h){
   const p=st.players[st.cur],T=st.turn,c=st.c;if(T.done||st.over)return false;
   T.darts.push(h);p.s.darts++;p.s.legDarts++;
   if(h.n)(p.hits[h.n]??=[0,0,0])[h.m-1]++;else p.miss++;
-  if(c.game==='x01')x01(st,p,T,h,c);else if(c.game==='cricket')cricket(st,p,h,c);else if(c.game==='double')double(st,p,h,c);else clock(st,p,h,c);
+  if(c.game==='x01')x01(st,p,T,h,c);else if(c.game==='cricket')cricket(st,p,h,c);else if(c.game==='train')train(st,p,h,c);else clock(st,p,h,c);
   if(T.darts.length===3)T.done=true;
   if(T.done&&c.game==='x01')closeX01(st,p,T);
   return true;
@@ -112,12 +113,20 @@ function cricket(st,p,h,c){
   const ahead=o.every(q=>c.cricket==='cutthroat'?p.points<=q.points:p.points>=q.points);
   if(ahead&&CR.every(n=>p.marks[n]>=3))winLeg(st,p);
 }
-/* Entraînement : 30 flèches sur un seul double */
-export const TRAIN=30;
-function double(st,p,h,c){const ok=h.n===c.target&&h.m===2;(st.turn.got??=[]).push(ok?1:0);if(ok)p.s.hits++;if(p.s.darts>=TRAIN){st.turn.done=true;st.over=true;st.winner=st.cur}}
+/* Entraînement : cfg.zone = segments visés (« 20.3 » : triple 20, « 25.2 » : bull), cfg.n = nombre de flèches */
+export const inZone=(c,h)=>!!h.n&&c.zone.includes(h.n+'.'+h.m);
+/* Rangée toujours dans le même ordre : une zone, une seule écriture */
+export const zoneOf=L=>[...new Set(L)].filter(k=>/^((1?[1-9]|10|20)\.[123]|25\.[12])$/.test(k)).sort((a,b)=>b.split('.')[0]-a.split('.')[0]||b.split('.')[1]-a.split('.')[1]);
+/* Nom court : « T20 », « 20 » (tout le numéro), « T20 · T19 » */
+export function zoneName(z,max=3){
+  const L=[],by={};for(const k of z){const[n,m]=k.split('.').map(Number);(by[n]??=[]).push(m)}
+  for(const n of Object.keys(by).map(Number).sort((a,b)=>b-a)){const M=by[n];if(n===25)L.push(...(M.length>1?['Bulle']:[M[0]===2?'Bull':'25']));else if(M.length===3)L.push(String(n));else for(const m of M)L.push(m===1?'S'+n:lab(n,m))}
+  return L.length>max?L.slice(0,max).join(' · ')+' +'+(L.length-max):L.join(' · ');
+}
+function train(st,p,h,c){const ok=inZone(c,h);(st.turn.got??=[]).push(ok?1:0);if(ok)p.s.hits++;if(p.s.darts>=c.n){st.turn.done=true;st.over=true;st.winner=st.cur}}
 /* Cette volée peut-elle finir le match ? */
 export function canWin(st){
-  const p=st.players[st.cur],c=st.c;if(st.over||c.game==='double'||p.legs+1<c.legs)return false;
+  const p=st.players[st.cur],c=st.c;if(st.over||c.game==='train'||p.legs+1<c.legs)return false;
   if(c.game==='x01')return !!(p.open?finishRoute(p.score,3,c.out):p.score<=170);
   if(c.game==='cricket')return CR.reduce((s,n)=>s+3-Math.min(3,p.marks[n]),0)<=9;
   return(c.clockEnd==='20'?21:22)-p.target<=(c.clockBonus&&c.clockZone==='all'?9:3);

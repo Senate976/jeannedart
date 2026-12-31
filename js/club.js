@@ -1,8 +1,8 @@
 /* Amis, invitations, tournois privés, réglages. La base ne répond qu'aux fonctions dv_* (server/club.sql). */
-import{CLUB,SITE}from'./config.js';import{VERSION}from'./version.js';import{LEGAL,updated}from'./legal.js';
+import{CLUB,SITE,MODES}from'./config.js';import{VERSION}from'./version.js';import{LEGAL,updated}from'./legal.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const ERR={pris:'Pseudo déjà pris',introuvable:'Introuvable',toi:'C’est toi',plein:'Complet',nom:'Nom vide ou trop long',interdit:'Impossible',photo:'Photo refusée'};
-export const NAV=['home','friends','cups','cup','stats','settings','doc'];
+export const NAV=['home','train','friends','cups','cup','stats','settings','doc'];
 export function club(app){
   const{esc,ic,show,herr,ask,setup,keep,load,save,key}=app,on=!!CLUB.url,K='dv2.club',QK='dv2.results';
   let A=load(K,{}),S=A.tok?load('dv2.club.s',null):null,cupId=null,tab='rank',scr='home',ringing=null,seen=new Set(),busy=false,last=0;
@@ -12,7 +12,9 @@ export function club(app){
   const api=(f,a={})=>rpc(f,{p_tok:A.tok,...a});
   /* action de l'utilisateur : fait, relit, affiche */
   const act=async(f,a)=>{try{const v=await api(f,a);await poll(true);return v||true}catch(e){herr(ERR[e.message]||'Pas de connexion');return null}};
-  const setS=s=>{S=s;save('dv2.club.s',s)};
+  /* tournois désactivés : rien n'arrive jusqu'aux écrans ni aux notifications */
+  const cut=s=>{if(s&&!MODES.cups){s.cups=[];s.calls=(s.calls||[]).filter(c=>!c.cup)}return s};cut(S);
+  const setS=s=>{cut(s);S=s;save('dv2.club.s',s)};
 
   /* ---- Lecture régulière ---- */
   async function poll(now){
@@ -81,7 +83,7 @@ export function club(app){
     return{rank,todo:M.filter(m=>!m.r||m.r.r.x),done,n:M.length,over:M.length>0&&done.length===M.length};
   }
   function render(){
-    $('#nav').querySelectorAll('[data-go]').forEach(b=>{b.hidden=!on&&(b.dataset.go==='friends'||b.dataset.go==='cups');b.classList.toggle('on',b.dataset.go===(scr==='cup'?'cups':scr==='doc'?'settings':scr))});
+    $('#nav').querySelectorAll('[data-go]').forEach(b=>{{const g=b.dataset.go;b.hidden=g==='train'?!MODES.train:g==='cups'?!on||!MODES.cups:g==='friends'&&!on}b.classList.toggle('on',b.dataset.go===(scr==='cup'?'cups':scr==='doc'?'settings':scr))});
     const nf=S?S.friends.filter(f=>f.s==='in').length+S.calls.length:0,nc=S?S.cups.filter(c=>c.s==='in').length:0;for(const[k,n]of[['friends',nf],['cups',nc]]){const e=$(`#nav [data-go=${k}] u`);e.hidden=!n;e.textContent=n}
     if(scr==='friends')friends();else if(scr==='cups')cups();else if(scr==='cup')cup();else if(scr==='settings')settings();
     if($('#cinv').classList.contains('on'))invite();
@@ -118,7 +120,7 @@ export function club(app){
   function settings(){
     const p={n:mine()||'?',pv:S?.me.pv||0},P=S?.me.prefs,sw=(k,l,v)=>`<div class="row"><span class="gr">${l}</span><button class="sw" role="switch" data-sw="${k}" aria-checked="${!!v}" aria-label="${l}"><i></i></button></div>`;
     h('#sB',(on?S?`<div class="prof"><button data-face="${esc(p.n)}" aria-label="Voir ma photo">${av(p,'xl')}</button><div class="pa"><button class="rb solid" data-pic aria-label="Choisir une photo">${ic('photo')}</button>${p.pv?`<button class="rb" data-nopic aria-label="Retirer la photo">${ic('trash')}</button>`:''}</div></div><button class="list row1" data-rename><b>${esc(p.n)}</b></button>
-      <p class="lab2">Notifications</p><div class="list">${sw('match','Invitations à jouer',P.match)}${sw('friend','Demandes d’ami',P.friend)}${sw('cup','Tournois',P.cup)}</div>`:gate():'')
+      <p class="lab2">Notifications</p><div class="list">${sw('match','Invitations à jouer',P.match)}${sw('friend','Demandes d’ami',P.friend)}${MODES.cups?sw('cup','Tournois',P.cup):''}</div>`:gate():'')
       +`<p class="lab2">Jeu</p><div class="list"><div class="row"><span class="gr">Validation automatique<small>Quand tu retires les flèches</small></span><button class="sw" role="switch" data-sw="auto" aria-checked="${!!setup.auto}" aria-label="Validation automatique"><i></i></button></div></div>`
       +`<p class="lab2">Couleur</p><div class="list"><div class="sws">${COL.map(([n,c])=>`<button data-col="${c}" style="background:${c}" class="${c===setup.col?'on':''}" aria-pressed="${c===setup.col}" aria-label="${n}"></button>`).join('')}<button data-wheel class="wh${COL.some(q=>q[1]===setup.col)?'':' on'}" aria-label="Autre couleur"></button></div>${sw('night','Mode sombre',setup.night)}</div>`
       +`<p class="lab2">Son</p><div class="list">${sw('voice','Voix du marqueur',setup.voice)}</div><div class="list docs">${Object.entries(LEGAL).map(([k,v])=>`<button class="row" data-doc="${k}"><span class="gr">${v[0]}</span>${ic('go')}</button>`).join('')}</div>`+(S?`<button class="txt red ctr" data-bye>Supprimer mon compte</button>`:'')+`<p class="ver">JeanneDart ${VERSION}</p>`);

@@ -1,6 +1,6 @@
 import{fromTaps,CORNERS,project,homography}from'./vision.js';
 import{calibrate}from'./ai.js';
-import{Live}from'./tracker.js';
+import{Live,occupied}from'./tracker.js';
 import{run,warm}from'./pool.js';
 import{thin}from'./queue.js';
 const HOT=[['tip',8,304],['fine',8,96]];
@@ -19,7 +19,7 @@ const fail=(x,d)=>{postMessage({k:'err',e:String(x?.message||x).slice(0,120),d})
 /* L'image est rangée tout de suite, avec son heure : pendant une lecture, on continue de regarder la cible */
 self.onmessage=e=>{const m=e.data;
   if(m.k==='frame'){
-    try{const i=im(m);newest=m.t;Q.push({k:'frame',t:m.t,W:m.W,H:m.H,im:i});const F=Q.filter(q=>q.im),k=F.length;if(k>1){thin(F);if(F.length<k){const s=new Set(F);for(let j=Q.length-1;j>=0;j--)if(Q[j].im&&!s.has(Q[j]))Q.splice(j,1)}}}catch(x){fail(x,'frame')}
+    try{const i=im(m);newest=m.t;Q.push({k:'frame',t:m.t,W:m.W,H:m.H,im:i});const F=Q.filter(q=>q.im),k=F.length;if(k>1){thin(F,undefined,T&&((a,b)=>T.same(a,b)));if(F.length<k){const s=new Set(F);for(let j=Q.length-1;j>=0;j--)if(Q[j].im&&!s.has(Q[j]))Q.splice(j,1)}}}catch(x){fail(x,'frame')}
     postMessage({k:'ack',n:T?.darts.length??0,ch:T?.n??0,ms:T?.ms,q:Q.length,l:lum(),view:view(m)});
   }else{if(m.k==='init'||m.k==='reset')for(let j=Q.length-1;j>=0;j--)if(Q[j].im)Q.splice(j,1);Q.push(m)}
   pump()};
@@ -34,9 +34,10 @@ async function handle(m){
     const i=im(m);let l=0,n=0;for(let k=0;k<i.data.length;k+=4*97){l+=i.data[k]+i.data[k+1]+i.data[k+2];n+=3}l/=n;
     if(m.taps){const r=fromTaps(m.taps,i);return postMessage({k:'detect',pts:r?.pts,score:r?.score??0,ok:!!r?.ok,sure:true,light:l})}
     const t=performance.now(),r=l<12?null:await calibrate(i,run);
-    postMessage({k:'detect',pts:r&&CORNERS.map(c=>project(r.H,...c)),score:r?r.conf:0,ok:!!r&&r.n>=24&&r.err<4.5,sure:!!r?.sure,strong:!!r?.strong,light:l,n:r?.n??0,ms:performance.now()-t});
+    const ok=!!r&&r.n>=24&&r.err<4.5;let full=false;if(ok&&m.look)try{full=await occupied(i,r.H,run,{W:m.W,H:m.H,x:0,y:0})}catch{}
+    postMessage({k:'detect',full,pts:r&&CORNERS.map(c=>project(r.H,...c)),score:r?r.conf:0,ok,sure:!!r?.sure,strong:!!r?.strong,light:l,n:r?.n??0,ms:performance.now()-t});
   }
-  else if(m.k==='init'){postMessage({k:'state',s:'init'});await warm(...HOT);T=new Live(homography(m.pts),m.W,m.H,{dart:d=>postMessage({k:'dart',d}),fix:d=>postMessage({k:'fix',d}),cleared:()=>postMessage({k:'cleared'}),top:p=>postMessage({k:'top',p}),miss:d=>postMessage({k:'miss',d}),fell:d=>postMessage({k:'fell',d}),state:s=>postMessage({k:'state',s})},m.full,run,(i,H)=>calibrate(i,run,H),m.hand)}
+  else if(m.k==='init'){postMessage({k:'state',s:'init'});if(m.seed)warm(...HOT).catch(()=>{});else await warm(...HOT);T=new Live(homography(m.pts),m.W,m.H,{dart:d=>postMessage({k:'dart',d}),fix:d=>postMessage({k:'fix',d}),cleared:()=>postMessage({k:'cleared'}),top:p=>postMessage({k:'top',p}),miss:d=>postMessage({k:'miss',d}),fell:d=>postMessage({k:'fell',d}),state:s=>postMessage({k:'state',s})},m.full,run,(i,H)=>calibrate(i,run,H),m.hand);if(m.seed)T.seed({data:new Uint8ClampedArray(m.seed),width:m.W,height:m.H},m.t)}
   else if(m.k==='warm')await warm(...HOT);
   else if(m.k==='reset')T?.reset();
   else if(m.k==='over')T?.over();

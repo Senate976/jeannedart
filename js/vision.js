@@ -154,13 +154,13 @@ export class Tracker{
     this.W=W;this.H=H;this.on=on;this.full=full;this.state='';this.setPts(pts);this.reset();
   }
   setPts(pts){
-    this.pts=pts;this.M=homography(pts);this.foot=cameraFoot(this.M,this.full.W,this.full.H,this.full.W/2-this.full.x,this.full.H/2-this.full.y);
-    const map=this.map=new Float32Array(SIZE*SIZE*2);
-    for(let j=0,k=0;j<SIZE;j++)for(let i=0;i<SIZE;i++){const[u,v]=project(this.M,(i+.5)*MM-HALF,(j+.5)*MM-HALF);map[k++]=u;map[k++]=v}
-    /* 4 lectures par zone */
-    const cm=this.cmap=new Int32Array(N1*N1*4);let k=0;
-    for(let j=0;j<N1;j++)for(let i=0;i<N1;i++)for(const[dx,dy]of[[0,0],[2,1],[1,2],[3,3]]){const p=((j*Q+dy)*SIZE+i*Q+dx)*2,u=Math.round(map[p]),v=Math.round(map[p+1]);cm[k++]=u>=0&&v>=0&&u<this.W&&v<this.H?(v*this.W+u)*4:-1}
+    this.pts=pts;const h=homography(pts);if(this.M&&this.cmap&&h.every((v,i)=>v===this.M[i]))return;this.M=h;this._map=this._foot=null;
+    /* 4 lectures par zone. Appelé à chaque petit recalage : rien d'autre n'est calculé d'avance */
+    const cm=this.cmap??=new Int32Array(N1*N1*4),W=this.W,H=this.H,DX=[0,2,1,3],DY=[0,1,2,3];let k=0;
+    for(let j=0;j<N1;j++)for(let i=0;i<N1;i++)for(let q=0;q<4;q++){const x=(i*Q+DX[q]+.5)*MM-HALF,y=(j*Q+DY[q]+.5)*MM-HALF,w=h[6]*x+h[7]*y+h[8],u=Math.round((h[0]*x+h[1]*y+h[2])/w),v=Math.round((h[3]*x+h[4]*y+h[5])/w);cm[k++]=u>=0&&v>=0&&u<W&&v<H?(v*W+u)*4:-1}
   }
+  get foot(){return this._foot??=cameraFoot(this.M,this.full.W,this.full.H,this.full.W/2-this.full.x,this.full.H/2-this.full.y)}
+  get map(){if(this._map)return this._map;const m=this._map=new Float32Array(SIZE*SIZE*2);for(let j=0,k=0;j<SIZE;j++)for(let i=0;i<SIZE;i++){const[u,v]=project(this.M,(i+.5)*MM-HALF,(j+.5)*MM-HALF);m[k++]=u;m[k++]=v}return m}
   /* L'image actuelle devient la « cible vide » */
   reset(){this.ref=this.empty=this.cref=this.cemp=this.prev=this.fine=null;this.darts=[];this.start=[];this.occ=0;this.busyT=-1e9;this.quietT=0;this.odd=0;this.n=0;this.last=-1e9;this.set('init')}
   /* Petit décalage de l'image (trépied qui vibre, mise au point qui respire : translation + zoom) par rapport à la référence, au centième de pixel */

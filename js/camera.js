@@ -1,6 +1,7 @@
 /* Caméra : flux vidéo, recadrage pleine résolution autour de la cible, envoi au détecteur */
 import{CORNERS,project,homography}from'./vision.js';
 import{EVERY}from'./queue.js';
+const REST=Math.max(EVERY,140);
 /* Même cible retrouvée ailleurs dans l'image : garde le sens du 20 */
 export function sameUp(pts,old){
   const ang=H=>{const a=project(H,0,0),b=project(H,0,-100);return Math.atan2(b[1]-a[1],b[0]-a[0])},h=homography(pts),z=ang(homography(old));let best=null;
@@ -71,7 +72,7 @@ export class Camera{
     for(let i=0;i<40&&!this.video.videoWidth;i++)await new Promise(r=>setTimeout(r,50));await new Promise(r=>setTimeout(r,350));return ok;
   }
   msg(m){
-    if(m.k==='ack'){this.wait=false;this.n=m.n;this.q=m.q||0;this.light=m.l??255;const t=performance.now();this.fps=(this.fps||10)*.9+100/Math.max(20,t-(this.ta||0));this.ta=t;this.on.frame?.(m)}
+    if(m.k==='ack'){this.wait=false;this.n=m.n;this.q=m.q||0;this.light=m.l??255;const t=performance.now();if(!(m.ch<9)||m.q>1||this.st!=='ready')this.act=t;this.fps=(this.fps||10)*.9+100/Math.max(20,t-(this.ta||0));this.ta=t;this.on.frame?.(m)}
     else if(m.k==='err'){if(m.d==='frame')this.bm=false;this.det?.({score:0});this.det=null;this.on.error?.(m)}
     else if(m.k==='photo'){this.ph?.(m.r);this.ph=null}
     else if(m.k==='shot'){this.sh?.(m);this.sh=null}
@@ -95,22 +96,27 @@ export class Camera{
   }
   grab(x,y,w,h,W,H){this.cv.width=W;this.cv.height=H;this.cx.drawImage(this.video,x,y,w,h,0,0,W,H);return this.cx.getImageData(0,0,W,H).data.buffer}
   /* Cherche la cible ; renvoie {pts (pixels vidéo), score} */
-  detect(taps){
+  detect(taps,look=false){
     const v=this.video,k=Math.min(1,1920/Math.max(v.videoWidth,v.videoHeight)),W=Math.round(v.videoWidth*k),H=Math.round(v.videoHeight*k),buf=this.grab(0,0,v.videoWidth,v.videoHeight,W,H);
-    return new Promise(r=>{this.det=m=>r({score:m.score,ok:m.ok,sure:m.sure,strong:m.strong,light:m.light,n:m.n,pts:m.pts?.map(p=>[p[0]/k,p[1]/k])});this.wk.postMessage({k:'detect',buf,W,H,taps:taps?.map(p=>[p[0]*k,p[1]*k])},[buf])});
+    return new Promise(r=>{this.det=m=>r({score:m.score,ok:m.ok,sure:m.sure,strong:m.strong,light:m.light,n:m.n,full:m.full,pts:m.pts?.map(p=>[p[0]/k,p[1]/k])});this.wk.postMessage({k:'detect',look,buf,W,H,taps:taps?.map(p=>[p[0]*k,p[1]*k])},[buf])});
   }
   warm(){if(!this.hot){this.hot=true;this.wk?.postMessage({k:'warm'})}}
-  /* Valide le calage et lance le suivi */
-  track(pts,hand=this.hand){
-    this.pts=pts;this.hand=!!hand;const v=this.video,c=[0,1].map(i=>pts.reduce((s,p)=>s+p[i],0)/4),r=[0,1].map(i=>Math.max(...pts.map(p=>Math.abs(p[i]-c[i])))*1.95);
+  /* Cadre autour de la cible */
+  frame(pts){
+    const v=this.video,c=[0,1].map(i=>pts.reduce((s,p)=>s+p[i],0)/4),r=[0,1].map(i=>Math.max(...pts.map(p=>Math.abs(p[i]-c[i])))*1.95);
     const x=Math.max(0,Math.floor(c[0]-r[0])),y=Math.max(0,Math.floor(c[1]-r[1])),w=Math.min(v.videoWidth,Math.ceil(c[0]+r[0]))-x,h=Math.min(v.videoHeight,Math.ceil(c[1]+r[1]))-y,k=Math.min(1,1500/Math.max(w,h));
-    this.crop={x,y,w,h,W:Math.round(w*k),H:Math.round(h*k),vw:v.videoWidth,vh:v.videoHeight};
-    this.view={cx:c[0]/v.videoWidth,cy:c[1]/v.videoHeight,w:Math.max(r[0],r[1])*1.5/v.videoWidth};
-    this.wk.postMessage({k:'init',hand:this.hand,pts:pts.map(p=>[(p[0]-x)*k,(p[1]-y)*k]),W:this.crop.W,H:this.crop.H,full:{W:v.videoWidth*k,H:v.videoHeight*k,x:x*k,y:y*k}});
+    return{x,y,w,h,k,W:Math.round(w*k),H:Math.round(h*k),vw:v.videoWidth,vh:v.videoHeight,view:{cx:c[0]/v.videoWidth,cy:c[1]/v.videoHeight,w:Math.max(r[0],r[1])*1.5/v.videoWidth}}}
+  /* Photo de la cible vide, prise quand le doigt se pose sur Valider : le téléphone n'a pas encore bougé */
+  still(pts){try{const c=this.frame(pts);this.seed={pts,t:performance.now(),buf:this.grab(c.x,c.y,c.w,c.h,c.W,c.H)}}catch{this.seed=null}}
+  /* Valide le calage et lance le suivi */
+  track(pts,hand=this.hand,empty=false){
+    if(empty&&!(this.seed?.pts===pts&&performance.now()-this.seed.t<4000))this.still(pts);const sd=empty?this.seed:null;this.seed=null;
+    this.pts=pts;this.hand=!!hand;const v=this.video,{view,...c}=this.frame(pts),{x,y,k}=c;this.crop=c;this.view=view;
+    this.wk.postMessage({k:'init',seed:sd?.buf,t:sd?.t,hand:this.hand,pts:pts.map(p=>[(p[0]-x)*k,(p[1]-y)*k]),W:this.crop.W,H:this.crop.H,full:{W:v.videoWidth*k,H:v.videoHeight*k,x:x*k,y:y*k}},sd?[sd.buf]:[]);
     this.wait=false;this.n=0;clearInterval(this.tm);this.tm=setInterval(()=>this.tick(),45);
   }
   tick(){
-    const v=this.video,c=this.crop;if(this.wait&&performance.now()-this.ts>9000)this.wait=false;if(this.wait||!c||v.readyState<2||document.hidden||performance.now()-(this.ts||0)<(this.idle?220:this.q>1?EVERY:0))return;
+    const v=this.video,c=this.crop;if(this.wait&&performance.now()-this.ts>9000)this.wait=false;if(this.wait||!c||v.readyState<2||document.hidden||performance.now()-(this.ts||0)<(this.idle?220:this.q>1||!(performance.now()-(this.act||0)<1500)?REST:60))return;   /* rien ne bouge : moins d'images, le téléphone reste froid et garde sa vitesse pour les flèches */
     if(v.videoWidth!==c.vw||v.videoHeight!==c.vh){clearInterval(this.tm);this.crop=null;this.state('moved');return}
     this.wait=true;this.ts=performance.now();this.send('frame');
   }

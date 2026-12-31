@@ -2,7 +2,7 @@
 export const KEEP=300;
 /* Double visé à cet instant ; 0 = impossible à dire */
 export function aimed(st){
-  const p=st.players[st.cur],c=st.c;if(c.game==='double')return c.target;
+  const p=st.players[st.cur],c=st.c;if(c.game==='train')return c.zone.length===1&&c.zone[0].endsWith('.2')?+c.zone[0].split('.')[0]:0;
   return c.game==='x01'&&p.open&&c.out==='double'&&p.score>1&&p.score<=40&&p.score%2===0?p.score/2:0;
 }
 /* t = {numéro:[essais,réussites]}. Peu d'essais : on reste proche de la moyenne du joueur */
