@@ -397,7 +397,8 @@ function commit(darts){
   if(s.over)t=g==='double'?who.s.hits+' / '+TRAIN:'Game shot !';else if(s.legWon)t='Leg '+who.name;else if(T.bust)t='Bust';else if(g==='x01')t=String(T.pts);
   if(g==='double'&&!t)t=String((T.got||[]).reduce((a,b)=>a+b,0)||'Zéro');
   if(g==='clock'&&!t){const n=(T.got||[]).reduce((a,b)=>a+b,0),p=s.players[s.cur];t=n?'Au '+tgt(p.target):'Zéro'}
-  if(t&&g!=='clock'||s.over||s.legWon)banner(t,g==='x01'&&!s.over&&T.pts>=100||s.over||s.legWon);say(s.over&&g==='double'?`${who.s.hits} sur ${TRAIN}`:s.over||s.legWon?(s.over?'Victoire de ':'Manche pour ')+who.name:t||done.map(d=>spoken(d)).join(', '));
+  if(t&&g!=='clock'||s.over||s.legWon)banner(t,g==='x01'&&!s.over&&T.pts>=100||s.over||s.legWon);if(g!=='cricket'||s.over||s.legWon)say(   /* cricket : le score se lit au tableau, la voix ne dit que « Prêt » */
+    s.over&&g==='double'?`${who.s.hits} sur ${TRAIN}`:s.over||s.legWon?(s.over?'Victoire de ':'Manche pour ')+who.name:t||done.map(d=>spoken(d)).join(', '));
   st=s;pend=done;sel=-1;anim=true;closePad();if(s.over){before=structuredClone(stats);record(s);if(M.net?.cup)C.result(M.net.cup,M.id,s.players[me()].legs,s.players[1-me()].legs)}store();render();
   if(!isAI(who)&&(!M.net||s.cur===me())&&cam.n>0&&!off){needClear=true;cam.over()}off=false;
   adv=()=>{adv=null;anim=false;banner();pend=[];if(st.over){show('end');renderEnd();return}nextTurn(st);render();film();
