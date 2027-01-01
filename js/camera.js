@@ -100,6 +100,8 @@ export class Camera{
     const v=this.video,k=Math.min(1,1920/Math.max(v.videoWidth,v.videoHeight)),W=Math.round(v.videoWidth*k),H=Math.round(v.videoHeight*k),buf=this.grab(0,0,v.videoWidth,v.videoHeight,W,H);
     return new Promise(r=>{this.det=m=>r({score:m.score,ok:m.ok,sure:m.sure,strong:m.strong,light:m.light,n:m.n,full:m.full,pts:m.pts?.map(p=>[p[0]/k,p[1]/k])});this.wk.postMessage({k:'detect',look,buf,W,H,taps:taps?.map(p=>[p[0]*k,p[1]*k])},[buf])});
   }
+  /* vignette de l'image entière, pour savoir si quelque chose a bougé */
+  thumb(){const v=this.video;if(!v.videoWidth)return null;try{const d=new Uint8ClampedArray(this.grab(0,0,v.videoWidth,v.videoHeight,48,48)),o=new Uint8Array(2304);for(let i=0;i<2304;i++)o[i]=(d[i*4]+d[i*4+1]+d[i*4+2])/3;return o}catch{return null}}
   warm(){if(!this.hot){this.hot=true;this.wk?.postMessage({k:'warm'})}}
   /* Cadre autour de la cible */
   frame(pts){
@@ -112,7 +114,7 @@ export class Camera{
   track(pts,hand=this.hand,empty=false){
     if(empty&&!(this.seed?.pts===pts&&performance.now()-this.seed.t<4000))this.still(pts);const sd=empty?this.seed:null;this.seed=null;
     this.pts=pts;this.hand=!!hand;const v=this.video,{view,...c}=this.frame(pts),{x,y,k}=c;this.crop=c;this.view=view;
-    this.wk.postMessage({k:'init',seed:sd?.buf,t:sd?.t,hand:this.hand,pts:pts.map(p=>[(p[0]-x)*k,(p[1]-y)*k]),W:this.crop.W,H:this.crop.H,full:{W:v.videoWidth*k,H:v.videoHeight*k,x:x*k,y:y*k}},sd?[sd.buf]:[]);
+    this.wk.postMessage({k:'init',seed:sd?.buf,fine:!!sd&&!this.hand,t:sd?.t,hand:this.hand,pts:pts.map(p=>[(p[0]-x)*k,(p[1]-y)*k]),W:this.crop.W,H:this.crop.H,full:{W:v.videoWidth*k,H:v.videoHeight*k,x:x*k,y:y*k}},sd?[sd.buf]:[]);
     this.wait=false;this.n=0;clearInterval(this.tm);this.tm=setInterval(()=>this.tick(),45);
   }
   tick(){

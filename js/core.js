@@ -55,7 +55,7 @@ function table(out,dbl){
 export function finishRoute(rem,left,out='double',dbl){const e=left>0&&table(out,dbl)[left][rem];return e?e.rt:null}
 
 /* ---------- Moteur ---------- */
-export const DEFAULT_RULES={legs:1,start:501,in:'straight',out:'double',tips:true,cricket:'standard',clockStart:'1',clockEnd:'bull',clockZone:'all',clockBonus:true};
+export const DEFAULT_RULES={legs:1,start:501,in:'straight',out:'double',tips:true,cricket:'standard',clockStart:'1',clockEnd:'bull',clockZone:'all',clockBonus:false};
 function mkPlayer(p,c){
   const b={name:p.name,type:p.type,legs:0,last:null,hits:{},miss:0,s:{darts:0,legDarts:0}};
   if(c.game==='x01')Object.assign(b.s,{pts:0,f9d:0,f9p:0,t180:0,t140:0,t100:0,hi:0,coA:0,coH:0,hiCo:0,bestLeg:0,legTurns:0});
@@ -71,7 +71,7 @@ function resetLeg(p,c){
 }
 const mkTurn=st=>{const p=st.players[st.cur];return{darts:[],start:p.score??0,open:p.open,done:false,bust:false,checkout:false,pts:0}};
 export function newState(cfg){
-  if(cfg.game==='double')cfg={...cfg,game:'train',zone:[cfg.target+'.2'],n:30};   /* séance commencée avant la 6.30 */
+  if(cfg.game==='double')cfg={...cfg,game:'train',zone:[cfg.target+'.2']};   /* séance commencée avant la 6.30 */
   const c={...DEFAULT_RULES,...cfg},f=(c.first||0)%c.players.length;
   const st={c,players:c.players.map(p=>mkPlayer(p,c)),cur:f,starter:f,leg:1,legsPlayed:0,over:false,winner:-1,legWon:false};
   st.turn=mkTurn(st);return st;
@@ -82,7 +82,7 @@ export function applyDart(st,h){
   const p=st.players[st.cur],T=st.turn,c=st.c;if(T.done||st.over)return false;
   T.darts.push(h);p.s.darts++;p.s.legDarts++;
   if(h.n)(p.hits[h.n]??=[0,0,0])[h.m-1]++;else p.miss++;
-  if(c.game==='x01')x01(st,p,T,h,c);else if(c.game==='cricket')cricket(st,p,h,c);else if(c.game==='train')train(st,p,h,c);else clock(st,p,h,c);
+  if(c.game==='x01')x01(st,p,T,h,c);else if(c.game==='cricket')cricket(st,p,h,c);else if(c.game==='train')train(st,p,h,c);else{if(Number.isInteger(h.at))p.target=h.at;clock(st,p,h,c);if(Number.isInteger(h.to)&&!st.over&&!st.legWon)p.target=h.to}   /* at, to : numéro remis juste par le joueur, avant ou après cette flèche */
   if(T.darts.length===3)T.done=true;
   if(T.done&&c.game==='x01')closeX01(st,p,T);
   return true;
@@ -123,7 +123,7 @@ export function zoneName(z,max=3){
   for(const n of Object.keys(by).map(Number).sort((a,b)=>b-a)){const M=by[n];if(n===25)L.push(...(M.length>1?['Bulle']:[M[0]===2?'Bull':'25']));else if(M.length===3)L.push(String(n));else for(const m of M)L.push(m===1?'S'+n:lab(n,m))}
   return L.length>max?L.slice(0,max).join(' · ')+' +'+(L.length-max):L.join(' · ');
 }
-function train(st,p,h,c){const ok=inZone(c,h);(st.turn.got??=[]).push(ok?1:0);if(ok)p.s.hits++;if(p.s.darts>=c.n){st.turn.done=true;st.over=true;st.winner=st.cur}}
+function train(st,p,h,c){const ok=inZone(c,h);(st.turn.got??=[]).push(ok?1:0);if(ok)p.s.hits++}   /* sans limite : le joueur s'arrête quand il veut */
 /* Cette volée peut-elle finir le match ? */
 export function canWin(st){
   const p=st.players[st.cur],c=st.c;if(st.over||c.game==='train'||p.legs+1<c.legs)return false;
@@ -131,8 +131,8 @@ export function canWin(st){
   if(c.game==='cricket')return CR.reduce((s,n)=>s+3-Math.min(3,p.marks[n]),0)<=9;
   return(c.clockEnd==='20'?21:22)-p.target<=(c.clockBonus&&c.clockZone==='all'?9:3);
 }
-/* Clock : cible 0 = bull de départ, 21 = bull de fin. Raté : 0, on reste sur le même numéro. Tous segments : un double avance
-   de 2, un triple de 3. En doubles ou triples : seul ce segment compte, un numéro à la fois, et le bull est le centre rouge.
+/* Clock : cible 0 = bull de départ, 21 = bull de fin. Raté : 0, on reste sur le même numéro. Tous segments : simple, double ou triple,
+   tout le numéro compte et fait avancer de 1 (au choix, le double de 2 et le triple de 3). En doubles ou triples : seul ce segment compte, un numéro à la fois, et le bull est le centre rouge.
    turn.got : numéros gagnés par chaque flèche */
 function clock(st,p,h,c){
   const last=c.clockEnd==='20'?20:21,z={double:2,triple:3}[c.clockZone],t=p.target,got=st.turn.got??=[];
@@ -150,6 +150,7 @@ export function nextTurn(st){
 /* Volée complète : les flèches manquantes comptent comme ratées */
 export function playVolley(st,darts){
   for(const d of darts)if(!applyDart(st,d))break;
+  if(st.c.game==='train'){st.turn.done=true;return}   /* séance : seules les flèches jouées comptent */
   while(!st.turn.done&&!st.over)applyDart(st,{...MISS});
 }
 export function replay(cfg,log){

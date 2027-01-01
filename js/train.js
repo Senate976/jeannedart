@@ -22,33 +22,38 @@ export function frame(zone,d){
   return[at((x0+x1)/2),at((y0+y1)/2),s];
 }
 export function training(app){
-  const{esc,ic,setup,keep,stats,key,cloudSVG,zoom}=app;let who=null;
+  const{esc,ic,setup,keep,stats,key,cloudSVG,zoom}=app;
   const zone=()=>setup.tz=zoneOf(setup.tz||['20.3']);
-  const names=()=>{const L=[(setup.players[0]?.type==='human'&&setup.players[0].name||setup.me||'').trim(),...Object.values(stats().players).map(a=>a.name)].filter(Boolean),K=new Set();return L.filter(n=>!K.has(key(n))&&K.add(key(n)))};
+  /* joueurs de l'appareil, par ordre alphabétique, chacun une fois */
+  const names=()=>{const K=new Map(),main=(setup.players[0]?.type==='human'&&setup.players[0].name||setup.me||'').trim();for(const n of[main,...setup.players.filter(p=>p.type==='human').map(p=>(p.name||'').trim()),...Object.values(stats().players).map(a=>a.name)])if(n&&!K.has(key(n)))K.set(key(n),n);
+    if(!K.size)K.set(key('Joueur 1'),'Joueur 1');if(!K.has(setup.tp))setup.tp=main?key(main):[...K.keys()][0];return[...K.values()].sort((a,b)=>a.localeCompare(b,'fr',{numeric:true,sensitivity:'base'}))};
   const pc=(a,b)=>b?Math.round(a/b*100)+' %':'–',day=t=>new Date(t).toLocaleDateString('fr-FR',{day:'numeric',month:'short'});
   function curve(S){
     /* un point par séance ; au-delà de 20, les 20 dernières */
     const P=S.slice(-20).map(([t,k,n])=>({t,v:k/n*100}));if(P.length<2)return'';const W=320,H=96,lo=Math.min(...P.map(p=>p.v)),hi=Math.max(...P.map(p=>p.v)),sp=Math.max(hi-lo,8),mid=(hi+lo)/2,x=i=>8+i*(W-16)/(P.length-1),y=v=>H/2-(v-mid)/sp*(H-28),d=Math.round(P.at(-1).v)-Math.round(P[0].v);
     return`<div class="card prog tc"><h2>Progression</h2><div class="ph"><b>${Math.round(P.at(-1).v)} %</b><span>${d>0?'+':d<0?'−':''}${Math.abs(d)} pts</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${P.map(p=>day(p.t)+' : '+Math.round(p.v)+' %').join(', ')}"><path d="M0 ${H-.5}H${W}"/><polyline points="${P.map((p,i)=>x(i).toFixed(1)+','+y(p.v).toFixed(1)).join(' ')}"/><circle cx="${x(P.length-1)}" cy="${y(P.at(-1).v).toFixed(1)}" r="5"/></svg><div class="pf"><span>${day(P[0].t)}</span><span>${day(P.at(-1).t)}</span></div></div>`;
   }
+  /* Le joueur, la cible, et c'est tout */
   function render(){
-    const L=names();if(!L.some(n=>key(n)===who))who=L.length?key(L[0]):null;const Z=stats().players[who]?.zones||{},z=zone(),k=z.join(','),q=Z[k]||blankZone(),g=drift(z,q.d);
-    $('#trP').innerHTML=L.length>1?L.map(n=>`<button data-w="${esc(key(n))}" class="${key(n)===who?'on':''}">${esc(n)}</button>`).join(''):'';
-    const mine=Object.entries(Z).sort((a,b)=>b[1].s.at(-1)[0]-a[1].s.at(-1)[0]).slice(0,8);
-    const flc=`<div class="blk" id="trC" role="group" aria-label="Nombre de flèches">${[30,60,90].map(n=>`<button data-n="${n}" class="${n===num()?'on':''}" aria-pressed="${n===num()}">${n}</button>`).join('')}</div>`;
-    $('#trB').innerHTML=(mine.length?`<div class="chips" id="trZ">${mine.map(([n])=>`<button data-z="${n}" class="${n===k?'on':''}">${zoneName(n.split(','))}</button>`).join('')}</div>`:'')
-      +`<div class="card"><h2 id="trN">${z.length?zoneName(z):'Touche la cible'}${z.length?`<button class="rb" id="trX" aria-label="Effacer le choix">${ic('x')}</button>`:''}</h2><svg id="trS" viewBox="-200 -200 400 400" class="heat" role="img" aria-label="Touche les segments à travailler. ${z.length?'Choisi : '+zoneName(z,9):''}">${cloudSVG(z,[])}</svg></div>`
-      +flc+(q.n?`<div class="card"><h2>Tes flèches<small>${q.n}</small></h2>${zoom(z,q.d)}<div class="tiles">${[[pc(q.k,q.n),'Réussite'],[q.run,'D’affilée'],g?[g.mm<4?'–':(g.mm/10).toFixed(1).replace('.',',')+' cm',g.l]:[q.n,'Flèches']].map(([v,l])=>`<div><b>${v}</b><span>${l}</span></div>`).join('')}</div></div>`:'')+curve(q.s);
+    const L=names(),z=zone();
+    $('#trP').innerHTML=L.map(n=>`<option value="${esc(key(n))}"${key(n)===setup.tp?' selected':''}>${esc(n)}</option>`).join('');
+    $('#trB').innerHTML=`<div class="card"><h2 id="trN">${z.length?zoneName(z):'Touche la cible'}${z.length?`<button class="rb" id="trX" aria-label="Effacer le choix">${ic('x')}</button>`:''}</h2><svg id="trS" viewBox="-200 -200 400 400" class="heat" role="img" aria-label="Touche les segments à travailler. ${z.length?'Choisi : '+zoneName(z,9):''}">${cloudSVG(z,[])}</svg></div>`;
     $('#trG').disabled=!z.length;
   }
-  const num=()=>[30,60,90].includes(setup.tn)?setup.tn:30;
+  /* Page Stats : les zones travaillées par un joueur, l'une après l'autre */
+  let seen=null;const rank=k=>{const[n,m]=k.split(',')[0].split('.').map(Number);return k.split(',').length*1e4+n*10+m};
+  function panel(a){
+    const Z=a.zones||{},K=Object.keys(Z).filter(k=>Z[k].n).sort((x,y)=>rank(x)-rank(y));if(!K.length)return'<div class="card"><h2>Entraînement<small>–</small></h2></div>';
+    if(!K.includes(seen))seen=K.reduce((x,y)=>Z[y].s.at(-1)?.[0]>Z[x].s.at(-1)?.[0]?y:x);const q=Z[seen],z=seen.split(','),g=drift(z,q.d);
+    return`<div class="card"><h2><label class="sel"><select id="trZ" aria-label="Zone">${K.map(k=>`<option value="${k}"${k===seen?' selected':''}>${zoneName(k.split(','))}</option>`).join('')}</select>${ic('go')}</label><small>${q.k} / ${q.n}</small></h2>${zoom(z,q.d)}<div class="tiles">${[[pc(q.k,q.n),'Réussite'],[q.run,'D’affilée'],g?[g.mm<4?'–':(g.mm/10).toFixed(1).replace('.',',')+' cm',g.l]:[q.s.length,'Séances']].map(([v,l])=>`<div><b>${v}</b><span>${l}</span></div>`).join('')}</div></div>`+curve(q.s);
+  }
   $('#trB').onclick=e=>{
-    const b=e.target.closest('[data-z],[data-n],#trX');if(b){if(b.id)setup.tz=['0'];else if(b.dataset.z)setup.tz=b.dataset.z.split(',');else setup.tn=+b.dataset.n;keep();return render()}
+    if(e.target.closest('#trX')){setup.tz=['0'];keep();return render()}
     const s=e.target.closest('#trS');if(!s)return;const r=s.getBoundingClientRect(),u=400/r.width,x=(e.clientX-r.left)*u-200,y=(e.clientY-r.top)*u-200,R=Math.hypot(x,y),z=zone();let K;
     /* sur le chiffre : le numéro entier */
     if(R>172){const n=hitAt(x/R*134,y/R*134).n;K=[1,2,3].map(m=>n+'.'+m)}else{const h=hitAt(x,y);K=[h.n+'.'+h.m]}
     const all=K.every(k=>z.includes(k));setup.tz=all?z.filter(k=>!K.includes(k)):[...z,...K];if(!setup.tz.length)setup.tz=['0'];keep();render()};
-  $('#trP').onclick=e=>{const b=e.target.closest('[data-w]');if(b){who=b.dataset.w;render()}};
-  $('#trG').onclick=()=>{const z=zone();if(z.length)app.start({name:names().find(n=>key(n)===who)||'Joueur 1',zone:z,n:num()})};
-  return{render,open(k,z){who=k;setup.tz=z;keep();app.show('train');render()}};
+  $('#trP').onchange=e=>{setup.tp=e.target.value;keep()};
+  $('#trG').onclick=()=>{const z=zone(),L=names();if(z.length)app.start({name:L.find(n=>key(n)===setup.tp),zone:z})};
+  return{render,panel,pick:k=>{seen=k},open(k,z){setup.tp=k;setup.tz=z;keep();app.show('train');render()}};
 }

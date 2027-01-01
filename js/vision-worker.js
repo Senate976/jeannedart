@@ -37,7 +37,7 @@ async function handle(m){
     const ok=!!r&&r.n>=24&&r.err<4.5;let full=false;if(ok&&m.look)try{full=await occupied(i,r.H,run,{W:m.W,H:m.H,x:0,y:0})}catch{}
     postMessage({k:'detect',full,pts:r&&CORNERS.map(c=>project(r.H,...c)),score:r?r.conf:0,ok,sure:!!r?.sure,strong:!!r?.strong,light:l,n:r?.n??0,ms:performance.now()-t});
   }
-  else if(m.k==='init'){postMessage({k:'state',s:'init'});if(m.seed)warm(...HOT).catch(()=>{});else await warm(...HOT);T=new Live(homography(m.pts),m.W,m.H,{dart:d=>postMessage({k:'dart',d}),fix:d=>postMessage({k:'fix',d}),cleared:()=>postMessage({k:'cleared'}),top:p=>postMessage({k:'top',p}),miss:d=>postMessage({k:'miss',d}),fell:d=>postMessage({k:'fell',d}),state:s=>postMessage({k:'state',s})},m.full,run,(i,H)=>calibrate(i,run,H),m.hand);if(m.seed)T.seed({data:new Uint8ClampedArray(m.seed),width:m.W,height:m.H},m.t)}
+  else if(m.k==='init'){postMessage({k:'state',s:'init'});if(m.seed)warm(...HOT).catch(()=>{});else await warm(...HOT);T=new Live(homography(m.pts),m.W,m.H,{dart:d=>postMessage({k:'dart',d}),fix:d=>postMessage({k:'fix',d}),cleared:()=>postMessage({k:'cleared'}),top:p=>postMessage({k:'top',p}),miss:d=>postMessage({k:'miss',d}),fell:d=>postMessage({k:'fell',d}),state:s=>postMessage({k:'state',s})},m.full,run,(i,H)=>calibrate(i,run,H),m.hand);if(m.seed)T.seed({data:new Uint8ClampedArray(m.seed),width:m.W,height:m.H},m.t,m.fine)}
   else if(m.k==='warm')await warm(...HOT);
   else if(m.k==='reset')T?.reset();
   else if(m.k==='over')T?.over();
