@@ -52,13 +52,24 @@ export function light(a,b){
 /* pile au centre et lue sans netteté : ce sont les anneaux de la bulle, pas une pointe */
 const bulls=r=>r.x!=null&&Math.hypot(r.x,r.y)<4&&r.none+(r.b?.none??1)>.1;
 const lit=(a,g)=>{if(g)for(let i=0;i<a.length;i++)if(a[i]>0)a[i]=Math.min(255,a[i]*g[i%3]);return a};
-const ARM=1000,AL=.64,SURE=.6,BIG=1600,DOUBT=.15;
+const ARM=1000,AL=.64,SURE=.6,CLEAR=.85,BIG=1600,DOUBT=.15;
+/* Où regarder : la plus petite fenêtre (nombre de points, 1,5 mm chacun) qui contient tout ce qui a changé, avec une marge pour la pointe, souvent trop fine pour se voir dans la carte grossière. Lue seule, trois fois plus vite, au même détail. null : toute la cible (changement trop petit, flèche presque cachée : tous les indices comptent) */
+const SPAN=[176,224],ROOM=27,mass=m=>{let n=0;if(m)for(let i=0;i<m.length;i++)n+=m[i]?1:0;return{n,m}};
+export function zone(D){
+  if(!D||!(D.n>=50)||D.m.length<22500)return null;const m=D.m;let x0=150,y0=150,x1=-1,y1=-1;for(let i=0;i<22500;i++)if(m[i]){const x=i%150,y=i/150|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+  const a=x0*3.04-H1-ROOM,b=(x1+1)*3.04-H1+ROOM,c=y0*3.04-H1-ROOM,d=(y1+1)*3.04-H1+ROOM,A=Math.max(a,-H1),B=Math.min(b,H1),C=Math.max(c,-H1),E=Math.min(d,H1),n=SPAN.find(n=>n*1.5>=Math.max(B-A,E-C));
+  if(!n)return null;const h=n*.75,fit=v=>Math.max(-H1+h,Math.min(H1-h,v));return{n,h,cx:fit((A+B)/2),cy:fit((C+E)/2)}}
 /* before {im,H} et image après -> {x,y,conf,none,H,move} */
-export async function locate(before,after,run,full,vote=QUICK,grid=null){
+let whole=false;   /* la lecture par zone a échoué (modèle ancien encore en mémoire) : toute la cible, toujours */
+export async function locate(before,after,run,full,vote=QUICK,grid=null,win=null){
+  if(win&&!whole)try{return await seek(before,after,run,full,vote,grid,win)}catch{whole=true}
+  return seek(before,after,run,full,vote,grid,null)}
+async function seek(before,after,run,full,vote,grid,win){
   const fix=grid?.fix||((x,y)=>[x,y]),hitAt=(x,y)=>hit0(...fix(x,y));   /* score lu sur les vrais fils */
   const r=realign(before.im,after,before.H);if(!r)return null;
   const F=cameraFoot(r.H,full.W,full.H,full.W/2-full.x,full.H/2-full.y);
-  const a=rectify(after,r.H,N1,H1),b=rectify(before.im,before.H,N1,H1),Z=light(a,b),za=Z?.[0],zb=Z?.[1],A=read(await turned(run,'tip',pack(lit(a,za),lit(b,zb),F,N1,H1),N1,vote.a),N1,H1,0,0,null,hitAt);
+  const w=win||{n:N1,h:H1,cx:0,cy:0},cut=H=>win?shiftH(H,w.cx,w.cy):H,a=rectify(after,cut(r.H),w.n,w.h),b=rectify(before.im,cut(before.H),w.n,w.h),Z=win?light(rectify(after,r.H,76,H1),rectify(before.im,before.H,76,H1)):light(a,b),za=Z?.[0],zb=Z?.[1],A=read(await turned(run,'tip',pack(lit(a,za),lit(b,zb),F,w.n,w.h,w.cx,w.cy),w.n,vote.a),w.n,w.h,w.cx,w.cy,null,hitAt);
+  if(win&&A.none>.25&&A.none<.9)return locate(before,after,run,full,vote,grid);
   if(A.none>.6)return{none:A.none,guess:fix(...(A.cand[0]?.p||[A.x,A.y])),H:r.H,move:r.move};
   /* plusieurs positions possibles (flèches serrées, corps, ailette) : chacune est vue de près, la plus crédible gagne */
   const packs=new Map(),near=async(cx,cy,ks=vote.b)=>{const id=cx+','+cy;let q=packs.get(id);if(!q)packs.set(id,q={m:{},x:pack(lit(rectify(after,shiftH(r.H,cx,cy),N2,H2),za),lit(rectify(before.im,shiftH(before.H,cx,cy),N2,H2),zb),F,N2,H2,cx,cy)});const B=read(await turned(run,'fine',q.x,N2,ks,q.m),N2,H2,cx,cy,(x,y)=>-((x-cx)**2+(y-cy)**2)/(2*9**2),hitAt);B.c=[cx,cy];return B};
@@ -71,7 +82,8 @@ export async function locate(before,after,run,full,vote=QUICK,grid=null){
   {const top=Math.max(...C.map(c=>c.s));await Promise.all(C.filter(c=>c.s>top-mg).map(votes))}
   /* aucune n'a l'air d'une pointe (coin d'ailette, corps) : on regarde aussi les endroits moins probables */
   if(!C.some(c=>c.B.none<.1))for(const q of vote.lean||A.none>.4&&!C.some(c=>c.B.none<.4)?[]:A.more){const top=Math.max(...C.map(c=>c.s)),c=await look(q);if(c.s>top-mg)await votes(c);if(c.B.none<.02)break}
-  C.sort((a,b)=>b.s-a.s);const B=C[0].B,same=(a,b)=>{const p=hitAt(a.x,a.y),q=hitAt(b.x,b.y);return p.n===q.n&&p.m===q.m},sure2=C[1]&&!same(B,C[1].B)?1/(1+Math.exp(C[1].s-C[0].s)):1;
+  C.sort((a,b)=>b.s-a.s);const B=C[0].B;if(win&&A.none+B.none>.2)return locate(before,after,run,full,vote,grid);   /* au moindre doute, toute la cible est relue */
+  const same=(a,b)=>{const p=hitAt(a.x,a.y),q=hitAt(b.x,b.y);return p.n===q.n&&p.m===q.m},sure2=C[1]&&!same(B,C[1].B)?1/(1+Math.exp(C[1].s-C[0].s)):1;
   const P=B.none>.5?A:B,h=hitAt(P.x,P.y),conf=(P.bag.get(h.n+'x'+h.m)||0)*(P===A?.7:sure2)*Math.min(1,Math.max(A.peak,A.cand[0].w/3)*6);
   if(P===B&&sure2<.93)for(const[q,p]of C[1].B.bag){B.bag.set(q,Math.max(B.bag.get(q)||0,p*(1-sure2)));B.top[q]??=C[1].B.top[q]}
   /* autres scores plausibles, du plus au moins probable */
@@ -214,8 +226,9 @@ export class Live{
     if(this.list.length>2&&!(Math.max(this.busy,this.arm)>this.last)){if(t<(this.fullT||0))return;this.fullT=t+2000}
     const wee=D.n<18;if(wee&&(this.back>700||t<(this.weeT||0)))return;
     /* une main est passée : la lecture à l'envers (lancée ou retirée ?) part en même temps, sur le deuxième lecteur */
-    const hd=Math.max(this.busy,this.arm);this.rev=(hd>this.last||this.done||this.list.length>2)&&t-hd>=450&&!wee?{im,p:locate({im,H:this.H},this.ref.im,this.run,this.full,REV,this.grid).catch(()=>null)}:null;
-    const q=performance.now(),r=await locate(this.ref,im,this.run,this.full,QUICK,this.grid);this.ms=performance.now()-q;
+    const hd=Math.max(this.busy,this.arm);const win=zone(D);   /* la zone sert à trouver la pointe ; la relecture à l'envers, qui tranche « lancée ou retirée », voit toujours toute la cible */
+    this.rev=(hd>this.last||this.done||this.list.length>2)&&t-hd>=450&&!wee?{im,p:locate({im,H:this.H},this.ref.im,this.run,this.full,REV,this.grid).catch(()=>null)}:null;
+    const q=performance.now(),r=await locate(this.ref,im,this.run,this.full,QUICK,this.grid,win);this.ms=performance.now()-q;
     if(wee){if(!r||r.none+(r.b?.none??1)>.6){if(t-(this.weeL||-1e9)>1500)this.weeK=0;this.weeL=t;if(++this.weeK>1)this.weeT=t+700*Math.min(3,this.weeK-1)}else this.weeK=0}this.shot={before:this.ref.im,after:im};
     if(!r){this.wait=t+300;return}
     if(Math.hypot(r.x,r.y)>200&&(r.conf<.6||D.n<20&&r.conf<.9)||bulls(r))r.none=1;   /* tout au bord, à peine visible : un reflet, pas une flèche */
@@ -225,6 +238,7 @@ export class Live{
       this.murk=t-(this.murkT||-1e9)<700?this.murk:t;this.murkT=t;
       if(t-this.murk>350){const g=this.held(c)>=.8&&this.like(D);if(g){this.add({...r,x:g.x,y:g.y,alt:g.alt,conf:.3,sure:false},im,D,t);return}}
     }else if(free&&r.conf>.12){const g=this.like(D),k=g&&Math.hypot(g.x-r.x,g.y-r.y);if(g&&g.hid&&g.p>.75&&g.c>.75&&k>9&&k<60){const a=hit0(r.x,r.y),b=hit0(g.x,g.y);if(a.n!==b.n||a.m!==b.m){globalThis.__like?.(r,g);r.alt=[[r.x,r.y],...r.alt].slice(0,3);r.x=g.x;r.y=g.y;r.conf=.4;r.sure=false;r.hid=true}}}
+    if(D.n<25&&r.none+(r.b?.none??1)>.3)r.none=1;   /* minuscule reste d'image, pointe floue : pas une flèche */
     if(r.none>.6||r.conf<.12&&(!this.odd||r.none+(r.b?.none??1)>.25)){                            /* ombre, lumière, cible déplacée */
       if(!this.odd)this.odd=t;this.wait=t+(calm?180:500);if(t-this.odd>900){const e=this.ep;this.ep=null;if(e&&this.thrown(e))this.on.miss?.({how:'lost',guess:r.guess||[r.x,r.y]});   /* quelque chose est resté, illisible : flèche hors cible, au pied, ou cachée */
       if(this.list.length&&Math.max(this.busy,this.arm)>this.last){const k=this.taken(D)>0;if(k)this.off++;this.lost=this.done||k}this.still=t;this.aim(r.H);this.snap(im,f.coarse(im.data),t);if(!this.list.length)this.empty=this.ref;this.odd=0;this.chk=t+500;this.doubt=true}return;
@@ -232,7 +246,7 @@ export class Live{
     /* un bras est passé : flèche plantée, ou flèche qu'on retire ? */
     this.net=false;if(await this.pulled(im,r,t)){this.wait=t+150;return}
     /* image qui bouge encore (bras qui arrive), lecture hésitante ou 4e flèche : il faut deux lectures qui concordent */
-    if(!this.net&&!calm||r.conf<(this.list.length>2?.6:.35)){const k=this.cand;this.cand={x:r.x,y:r.y,t};if(!k||t-k.t>900||Math.hypot(k.x-r.x,k.y-r.y)>8||this.list.length>2){this.wait=t+160;return}}
+    if(!this.net&&!calm||r.conf<(this.list.length>2?.6:.35)){const k=this.cand;this.cand={x:r.x,y:r.y,t};if(!k||t-k.t>(r.conf>.5&&r.none+(r.b?.none??1)<.4?1600:900)||Math.hypot(k.x-r.x,k.y-r.y)>8||this.list.length>2){this.wait=t+160;return}}
     if(await this.two(r,im,c,t))return;
     this.add(r,im,D,t);
   }
@@ -241,9 +255,9 @@ export class Live{
     const l=this.mid?.ref===this.ref?this.mid.l.slice():[];this.mid=null;if(this.list.length>1)return false;
     /* presque invisible jusque-là (vue de bout, cachée) : la dernière image calme la montre peut-être déjà */
     const p=this.pool.at(-1);if(p&&p.c&&!l.some(e=>e.t<p.t)){const D=this.fast.changed(p.c,this.ref.m,8);if(this.spot(D)>2)l.unshift({...p,D})}
-    const nn=this.n,net=q=>q&&q.x!=null&&q.none+(q.b?.none??1)<.08&&q.conf>.3&&Math.hypot(q.x,q.y)<200&&!this.list.some(d=>Math.hypot(d.x-q.x,d.y-q.y)<5),read=i=>locate(this.ref,i,this.run,this.full,QUICK,this.grid);
+    const nn=this.n,net=q=>q&&q.x!=null&&q.none+(q.b?.none??1)<.08&&q.conf>.3&&Math.hypot(q.x,q.y)<200&&!this.list.some(d=>Math.hypot(d.x-q.x,d.y-q.y)<5),read=(i,D)=>locate(this.ref,i,this.run,this.full,QUICK,this.grid,D&&zone(D));
     for(const e of l.slice().reverse()){if(e.ok===false||e.t>=t||t-e.t>3500||!this.more(c,e,nn))continue;
-      const q=await read(e.im);if(!net(q)&&!(q&&q.x!=null&&q.none<.1&&q.conf>.3&&Math.hypot(q.x-r.x,q.y-r.y)<6))continue;
+      const q=await read(e.im,e.D);if(!net(q)&&!(q&&q.x!=null&&q.none<.1&&q.conf>.3&&Math.hypot(q.x-r.x,q.y-r.y)<6))continue;
       if(Math.hypot(q.x-r.x,q.y-r.y)<6&&r.conf>q.conf)Object.assign(q,{x:r.x,y:r.y,alt:r.alt,conf:r.conf,sure:r.sure});
       this.add(q,e.im,e.D,t);
       const n=await read(im);if(net(n)){this.aim(n.H);const k=this.fast.coarse(im.data),D=this.diff(k,this.ref);if(D.n>=9){this.mid={ref:this.ref,l:l.filter(o=>o.t>e.t)};if(!await this.two(n,im,k,t))this.add(n,im,D,t)}}
@@ -296,7 +310,7 @@ export class Live{
     /* on ne retire que ce qui est planté : sans main passée, une pointe loin de toutes les flèches comptées ne peut qu'arriver */
     if((gone||vague)&&!main&&n&&!this.off&&odd(r)<.3&&[r,v].every(q=>q?.x==null||this.list.every(d=>Math.hypot(d.x-q.x,d.y-q.y)>22)))gone=vague=false;
     /* la cible n'a pas été quittée des yeux depuis la dernière flèche, et rien de plus grand qu'une flèche n'est passé : personne n'a rien retiré */
-    if((gone||vague)&&n&&n<3&&!this.done&&!this.off&&!(hand>this.last)&&!(this.big1>this.last)&&!(this.blind>this.last)&&odd(r)<.15&&r.conf>.3){gone=vague=false;globalThis.__vu?.(r)}
+    if((gone||vague)&&n&&n<3&&!this.done&&!this.off&&!(hand>this.last)&&!(this.big1>this.last)&&!(this.blind>this.last)&&odd(r)<.25&&r.conf>.3){gone=vague=false;globalThis.__vu?.(r)}
     /* pointe relue sur une flèche déjà comptée, presque rien n'a changé à l'image : c'est elle, vue autrement parce que sa voisine est partie */
     if(!gone&&n&&w<.58&&v?.x!=null){const e=this.list.find(d=>Math.hypot(d.x-r.x,d.y-r.y)<6&&Math.hypot(d.x-v.x,d.y-v.y)<8),m=e&&this.marks.get(e.id);if(m){let u=0;for(let i=0;i<m.length;i++)u+=m[i]?1:0;if(this.n<u*.5){gone=true;vague=false;globalThis.__deja?.(r)}}}
     /* trois flèches comptées, ou retrait commencé : une flèche de plus est impossible */
@@ -480,8 +494,8 @@ export class Live{
     if(this.extra(f.d,c)){this.fix=null;return}
     f.k++;
     /* du retard, et déjà bien lue ou relue : les flèches suivantes passent d'abord */
-    if(this.back>700&&f.d.conf>SURE||this.back>1500&&(f.k>1||f.d.conf>.3)){const k=this.fast.coarse(im.data);this.fix=null;this.marks.set(f.d.id,this.fast.changed(k,f.old.m).m);return this.snap(im,k,t)}
-    if(this.pool.length>1)im=this.avg();const r=await locate(f.old,im,this.run,this.full,this.ms>500?QUICK:this.ms>250?MID:DEEP,this.grid);   /* téléphone lent : relecture courte, la flèche suivante n'attend pas */
+    if(this.back>700&&f.d.conf>(f.k>1?SURE:CLEAR)||this.back>1500&&(f.k>1||f.d.conf>.3)){const k=this.fast.coarse(im.data);this.fix=null;this.marks.set(f.d.id,this.fast.changed(k,f.old.m).m);return this.snap(im,k,t)}
+    if(this.pool.length>1)im=this.avg();const r=await locate(f.old,im,this.run,this.full,this.ms>500?QUICK:this.ms>250?MID:DEEP,this.grid,f.d.conf>CLEAR?zone(mass(this.marks.get(f.d.id))):null);   /* téléphone lent : relecture courte, la flèche suivante n'attend pas */
     if(r&&r.none<.6)this.proof={im,H:r.H};
     if(r&&r.none<.6&&(r.conf>f.d.conf||f.k===1&&r.conf>.3)){Object.assign(f.d,{x:r.x,y:r.y,alt:r.alt,conf:r.conf,sure:r.sure});this.on.fix?.(f.d);this.aim(r.H)}
     if(f.k>=2||f.d.conf>.8){this.fix=null;if(f.d.conf<DOUBT&&!(r&&r.none<.45)&&this.list.at(-1)===f.d){this.list.pop();this.marks.delete(f.d.id);this.olds.delete(f.d.id);this.refs.delete(f.d.id);this.snap(im,this.fast.coarse(im.data),t);if(!this.list.length)this.empty=this.ref;this.on.fell?.({id:f.d.id,gone:true});return}   /* relue, toujours illisible : ce n'était pas une flèche */

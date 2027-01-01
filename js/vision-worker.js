@@ -3,7 +3,7 @@ import{calibrate}from'./ai.js';
 import{Live,occupied}from'./tracker.js';
 import{run,warm}from'./pool.js';
 import{thin}from'./queue.js';
-const HOT=[['tip',8,304],['fine',8,96]];
+const HOT=[['tip',8,304],['tip',8,176],['fine',8,96]];
 let T=null,nf=0,on=false,newest=0;const Q=[];
 let cv=null,cx=null;
 function im(m){
